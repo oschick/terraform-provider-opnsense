@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -67,7 +66,7 @@ func TestListCompareAsSets(t *testing.T) {
 	drifted, err = planDrift(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
 		map[string]string{"interfaces": "lan,opt8"})
 	require.NoError(t, err)
-	assert.Equal(t, []drift{{"interfaces", "lan,opt3", "lan,opt8"}}, drifted)
+	assert.Equal(t, []drift{{"interfaces", "lan,opt3", "lan,opt8", true}}, drifted)
 }
 
 func TestReadKeepsConfiguredStringWhenEqualElseLive(t *testing.T) {
@@ -123,7 +122,7 @@ func TestNestedDottedKeyRead(t *testing.T) {
 	drifted, err := planDrift(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
 		map[string]string{"nested.deep": "y"})
 	require.NoError(t, err)
-	assert.Equal(t, []drift{{"nested.deep", "x", "y"}}, drifted)
+	assert.Equal(t, []drift{{"nested.deep", "x", "y", false}}, drifted)
 }
 
 func TestUnknownKeyErrorsBeforePost(t *testing.T) {
@@ -312,8 +311,8 @@ func TestModifyPlanWarnsPerDriftedKey(t *testing.T) {
 	require.Equal(t, 1, resp.Diagnostics.WarningsCount())
 	detail := resp.Diagnostics.Warnings()[0].Detail()
 	assert.Contains(t, detail, `"enabled"`)
-	assert.Contains(t, detail, `"1" live`)
-	assert.Contains(t, detail, `planned "0"`)
+	assert.NotContains(t, detail, `"1"`, "keys only, never live values")
+	assert.NotContains(t, detail, `"0"`, "keys only, never planned values")
 }
 
 func TestCreateApplyFailureWarnsAndLeavesAppliedFalse(t *testing.T) {
@@ -340,19 +339,48 @@ func TestCreateApplyFailureWarnsAndLeavesAppliedFalse(t *testing.T) {
 	assert.False(t, applied)
 }
 
-func TestAlwaysTruePlansTrueForUnappliedState(t *testing.T) {
-	var resp planmodifier.BoolResponse
-	alwaysTrue{}.PlanModifyBool(context.Background(), planmodifier.BoolRequest{
-		StateValue: types.BoolValue(false),
-		PlanValue:  types.BoolValue(false),
-		Plan:       tfsdk.Plan{Raw: tftypes.NewValue(tftypes.Object{}, map[string]tftypes.Value{})},
-	}, &resp)
-	assert.Equal(t, types.BoolValue(true), resp.PlanValue)
+func TestValidateApply(t *testing.T) {
+	tests := []struct {
+		path, endpoint string
+		ok             bool
+	}{
+		{"mdnsrepeater/settings", "mdnsrepeater/service/reconfigure", true},
+		{"mdnsrepeater/settings", "mdnsrepeater/service/restart", true},
+		{"mdnsrepeater/settings", "mdnsrepeater/service/reload", true},
+		{"mdnsrepeater/settings", "core/system/reboot", false},
+		{"mdnsrepeater/settings", "core/firmware/update", false},
+		{"mdnsrepeater/settings", "mdnsrepeater/service/stop", false},
+		{"mdnsrepeater/settings", "other/service/reconfigure", false},
+		{"mdnsrepeater/settings", "mdnsrepeater/service", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.endpoint, func(t *testing.T) {
+			assert.Equal(t, tc.ok, validateApply(tc.path, tc.endpoint) == nil)
+		})
+	}
+}
 
-	// A destroy plan is left alone.
-	resp = planmodifier.BoolResponse{PlanValue: types.BoolNull()}
-	alwaysTrue{}.PlanModifyBool(context.Background(), planmodifier.BoolRequest{
-		Plan: tfsdk.Plan{Raw: tftypes.NewValue(tftypes.Object{}, nil)},
-	}, &resp)
-	assert.True(t, resp.PlanValue.IsNull())
+func TestWriteOnlyKeyReadingBackEmptyErrorsWithoutApply(t *testing.T) {
+	// The fake keeps answering the same live model, so the written key reads
+	// back empty the way a write-only field does.
+	tr := newFake(`{"m":{"secret":"","enabled":"1"}}`)
+	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "m",
+		map[string]string{"secret": "x"}, []string{"mdnsrepeater/service/reconfigure"}, false)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "secret")
+	assert.Contains(t, err.Error(), "write-only")
+	require.Len(t, tr.posts, 1, "no apply")
+
+	// An empty configured value that is also empty live is no drift.
+	tr = newFake(`{"m":{"secret":""}}`)
+	require.NoError(t, writeValues(context.Background(), tr, "mdnsrepeater/settings", "m",
+		map[string]string{"secret": ""}, nil, false))
+	assert.Empty(t, tr.posts)
+}
+
+func TestListValuesPostedNormalised(t *testing.T) {
+	tr := newFake(mdnsLive)
+	require.NoError(t, writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"interfaces": " lan , opt8,,"}, nil, false))
+	assert.Equal(t, map[string]any{"mdnsrepeater": map[string]any{"interfaces": "lan,opt8"}}, tr.posts[0].body)
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 )
@@ -73,7 +74,10 @@ func readValues(ctx context.Context, tr transport, path, modelKey string, values
 }
 
 // drift is one declared key whose live value differs from the planned one.
-type drift struct{ key, live, planned string }
+type drift struct {
+	key, live, planned string
+	isList             bool
+}
 
 // planDrift lists the declared keys whose live value differs from the plan.
 func planDrift(ctx context.Context, tr transport, path, modelKey string, values map[string]string) ([]drift, error) {
@@ -84,7 +88,7 @@ func planDrift(ctx context.Context, tr transport, path, modelKey string, values 
 	var out []drift
 	for _, key := range sortedKeys(values) {
 		if !live[key].equalsConfigured(values[key]) {
-			out = append(out, drift{key, live[key].String(), values[key]})
+			out = append(out, drift{key, live[key].String(), values[key], live[key].isList})
 		}
 	}
 	return out, nil
@@ -111,7 +115,7 @@ func writeValues(ctx context.Context, tr transport, path, modelKey string, value
 		return nil
 	}
 	if len(drifted) > 0 {
-		if err := postSet(ctx, tr, path, modelKey, drifted); err != nil {
+		if err := postSet(ctx, tr, path, modelKey, values, drifted); err != nil {
 			return err
 		}
 	}
@@ -128,10 +132,16 @@ func writeValues(ctx context.Context, tr transport, path, modelKey string, value
 	return nil
 }
 
-func postSet(ctx context.Context, tr transport, path, modelKey string, drifted []drift) error {
+// postSet writes the drifted keys, then reads them back. A written key that
+// reads back empty is a write-only field, which this resource does not support:
+// it would show as a perpetual diff.
+func postSet(ctx context.Context, tr transport, path, modelKey string, values map[string]string, drifted []drift) error {
 	changed := make(map[string]string, len(drifted))
 	for _, d := range drifted {
 		changed[d.key] = d.planned
+		if d.isList {
+			changed[d.key] = strings.Join(splitList(d.planned), ",")
+		}
 	}
 	payload, err := buildPayload(modelKey, changed)
 	if err != nil {
@@ -142,5 +152,18 @@ func postSet(ctx context.Context, tr transport, path, modelKey string, drifted [
 	if err != nil {
 		return fmt.Errorf("write %s/set: %w", path, err)
 	}
-	return checkSetResult(body)
+	if err := checkSetResult(body); err != nil {
+		return err
+	}
+
+	after, err := fetchLive(ctx, tr, path, modelKey, changed)
+	if err != nil {
+		return fmt.Errorf("read back %s/get: %w", path, err)
+	}
+	for _, key := range sortedKeys(changed) {
+		if changed[key] != "" && after[key].String() == "" {
+			return fmt.Errorf("key %q reads back empty after the write; write-only and secret fields are not supported by this resource", key)
+		}
+	}
+	return nil
 }

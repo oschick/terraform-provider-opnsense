@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -16,6 +18,7 @@ import (
 var _ resource.Resource = &settingsResource{}
 var _ resource.ResourceWithConfigure = &settingsResource{}
 var _ resource.ResourceWithModifyPlan = &settingsResource{}
+var _ resource.ResourceWithValidateConfig = &settingsResource{}
 
 func newSettingsResource() resource.Resource {
 	return &settingsResource{}
@@ -82,11 +85,36 @@ func planValues(ctx context.Context, data *settingsResourceModel) (values map[st
 	return values, apply, true, nil
 }
 
-// ModifyPlan warns about every declared key whose live value differs from the
-// planned one. This is the adoption feedback in plan logs. It never fails the
-// plan: Read and the writes report real errors.
+func (r *settingsResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data settingsResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() || data.Path.IsUnknown() || data.Path.IsNull() || data.Apply.IsUnknown() || data.Apply.IsNull() {
+		return
+	}
+	var elems []types.String
+	if diags := data.Apply.ElementsAs(ctx, &elems, false); diags.HasError() {
+		return
+	}
+	for _, e := range elems {
+		if e.IsUnknown() || e.IsNull() {
+			continue
+		}
+		if err := validateApply(data.Path.ValueString(), e.ValueString()); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("apply"), "Invalid apply endpoint", err.Error())
+		}
+	}
+}
+
+// ModifyPlan does three things, none of which fails the plan:
+//   - keeps the state string for a list value whose configured order differs
+//     only, so an order change is no diff;
+//   - plans `applied` as unknown on create, when a value changes, or while the
+//     prior state is false, and as the state value otherwise, so a failed apply
+//     can be reported as false without an inconsistent result;
+//   - warns about every declared key that differs from the live value, naming
+//     the key only. This is the adoption feedback in plan logs.
 func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if r.tr == nil || req.Plan.Raw.IsNull() {
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 	var data settingsResourceModel
@@ -99,19 +127,61 @@ func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 		resp.Diagnostics.AddError("Invalid plan", err.Error())
 		return
 	}
-	if !ok {
-		return
+
+	var live map[string]liveValue
+	if ok && r.tr != nil {
+		live, err = fetchLive(ctx, r.tr, data.Path.ValueString(), data.ModelKey.ValueString(), values)
+		if err != nil {
+			resp.Diagnostics.AddWarning("Cannot compare settings with the live values", err.Error())
+			live = nil
+		}
 	}
-	drifted, err := planDrift(ctx, r.tr, data.Path.ValueString(), data.ModelKey.ValueString(), values)
-	if err != nil {
-		resp.Diagnostics.AddWarning("Cannot compare settings with the live values", err.Error())
-		return
+
+	create := req.State.Raw.IsNull()
+	var state settingsResourceModel
+	var stateValues map[string]string
+	if !create {
+		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		stateValues, _, _, _ = planValues(ctx, &state)
 	}
-	for _, d := range drifted {
-		resp.Diagnostics.AddWarning(
-			"Live setting differs from the plan",
-			fmt.Sprintf("%s: key %q is %q live, planned %q.", data.Path.ValueString(), d.key, d.live, d.planned),
-		)
+
+	if ok && live != nil && stateValues != nil {
+		adjusted := false
+		for key, planned := range values {
+			prior, has := stateValues[key]
+			priorAsLive := liveValue{isList: true, selected: splitList(prior)}
+			if has && prior != planned && live[key].isList && priorAsLive.equalsConfigured(planned) {
+				values[key] = prior
+				adjusted = true
+			}
+		}
+		if adjusted {
+			mapValue, diags := types.MapValueFrom(ctx, types.StringType, values)
+			resp.Diagnostics.Append(diags...)
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("values"), mapValue)...)
+		}
+	}
+
+	applied := types.BoolUnknown()
+	if ok && !create && !state.Applied.IsNull() && !state.Applied.IsUnknown() && state.Applied.ValueBool() &&
+		maps.Equal(values, stateValues) {
+		applied = state.Applied
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("applied"), applied)...)
+
+	for _, key := range sortedKeys(values) {
+		if live == nil {
+			break
+		}
+		if !live[key].equalsConfigured(values[key]) {
+			resp.Diagnostics.AddWarning(
+				"Live setting differs from the plan",
+				fmt.Sprintf("%s: key %q differs from the live value.", data.Path.ValueString(), key),
+			)
+		}
 	}
 }
 
@@ -174,8 +244,12 @@ func (r *settingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 	values, _, ok, err := planValues(ctx, &data)
-	if err != nil || !ok {
+	if err != nil {
 		resp.Diagnostics.AddError("Invalid state", fmt.Sprintf("cannot read declared values: %v", err))
+		return
+	}
+	if !ok {
+		resp.Diagnostics.AddError("Invalid state", "the declared values in state are unknown or null")
 		return
 	}
 	read, err := readValues(ctx, r.tr, data.Path.ValueString(), data.ModelKey.ValueString(), values)

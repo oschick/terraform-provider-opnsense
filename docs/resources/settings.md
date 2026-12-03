@@ -6,7 +6,7 @@ description: |-
   Manages the declared keys of any OPNsense MVC settings singleton by model path (<module>/<controller>, read with <path>/get and written with <path>/set), then calls the configured apply endpoints. Only the declared keys are written and read back, so undeclared live settings never show as drift.
   Adoption: there is no import. Create adopts the singleton: it writes the declared keys that differ from the live values and applies only when something changed.
   Destroy: singletons cannot be destroyed. Destroy removes the resource from state only and leaves the live settings as they are.
-  Do not declare secret keys: values appear in plan output and state.
+  Do not declare secret keys: values appear in plan output and state. Write-only fields are not supported: a written key that reads back empty is an error.
 ---
 
 # opnsense_settings (Resource)
@@ -17,7 +17,7 @@ Manages the declared keys of any OPNsense MVC settings singleton by model path (
 
 **Destroy:** singletons cannot be destroyed. Destroy removes the resource from state only and leaves the live settings as they are.
 
-Do not declare secret keys: values appear in plan output and state.
+Do not declare secret keys: values appear in plan output and state. Write-only fields are not supported: a written key that reads back empty is an error.
 
 ## Example Usage
 
@@ -47,9 +47,9 @@ resource "opnsense_settings" "mdnsrepeater" {
 
 ### Optional
 
-- `apply` (List of String) Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. Each must answer `{"status":"ok"}` or a `result` that names no failure.
+- `apply` (List of String) Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, and answer `{"status":"ok"}` or a `result` that names no failure.
 
 ### Read-Only
 
-- `applied` (Boolean) `false` when the settings were saved but an apply endpoint failed. The next apply then calls the apply endpoints again without writing the values.
+- `applied` (Boolean) `false` when the settings were saved but an apply endpoint failed. It is planned as unknown while `false`, so the next apply calls the apply endpoints again without writing the values.
 - `id` (String) The settings path.

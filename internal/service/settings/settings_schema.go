@@ -1,8 +1,9 @@
 package settings
 
 import (
-	"context"
+	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
@@ -30,19 +31,23 @@ type settingsResourceModel struct {
 	Applied  types.Bool   `tfsdk:"applied"`
 }
 
-// alwaysTrue plans `applied` as true, so a state with applied = false shows a
-// diff and the next apply retries the apply endpoints.
-type alwaysTrue struct{}
+// allowedApplyActions are the service actions an apply endpoint may call.
+var allowedApplyActions = map[string]bool{"reconfigure": true, "restart": true, "reload": true}
 
-func (alwaysTrue) Description(context.Context) string { return "Always plans true." }
-func (m alwaysTrue) MarkdownDescription(ctx context.Context) string {
-	return m.Description(ctx)
-}
-func (alwaysTrue) PlanModifyBool(_ context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
-	if req.Plan.Raw.IsNull() {
-		return
+// validateApply ties an apply endpoint to the settings path: the same module,
+// and a service action that applies configuration.
+func validateApply(path, endpoint string) error {
+	if !applyPattern.MatchString(endpoint) {
+		return fmt.Errorf("%q must look like `module/controller/action`", endpoint)
 	}
-	resp.PlanValue = types.BoolValue(true)
+	parts := strings.Split(endpoint, "/")
+	if module := strings.Split(path, "/")[0]; parts[0] != module {
+		return fmt.Errorf("%q must be in the module of path %q (%s)", endpoint, path, module)
+	}
+	if !allowedApplyActions[parts[2]] {
+		return fmt.Errorf("%q must end in reconfigure, restart or reload", endpoint)
+	}
+	return nil
 }
 
 func settingsResourceSchema() schema.Schema {
@@ -55,7 +60,8 @@ func settingsResourceSchema() schema.Schema {
 			"differ from the live values and applies only when something changed.\n\n" +
 			"**Destroy:** singletons cannot be destroyed. Destroy removes the resource from state only and " +
 			"leaves the live settings as they are.\n\n" +
-			"Do not declare secret keys: values appear in plan output and state.",
+			"Do not declare secret keys: values appear in plan output and state. Write-only fields are not supported: " +
+			"a written key that reads back empty is an error.",
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -97,15 +103,15 @@ func settingsResourceSchema() schema.Schema {
 			},
 			"applied": schema.BoolAttribute{
 				Computed: true,
-				MarkdownDescription: "`false` when the settings were saved but an apply endpoint failed. The next apply then " +
-					"calls the apply endpoints again without writing the values.",
-				PlanModifiers: []planmodifier.Bool{alwaysTrue{}},
+				MarkdownDescription: "`false` when the settings were saved but an apply endpoint failed. It is planned as unknown " +
+					"while `false`, so the next apply calls the apply endpoints again without writing the values.",
 			},
 			"apply": schema.ListAttribute{
 				Optional:    true,
 				ElementType: types.StringType,
 				MarkdownDescription: "Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. " +
-					"Each must answer `{\"status\":\"ok\"}` or a `result` that names no failure.",
+					"Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, " +
+					"and answer `{\"status\":\"ok\"}` or a `result` that names no failure.",
 				Validators: []validator.List{
 					listvalidator.ValueStringsAre(stringvalidator.RegexMatches(applyPattern, "must look like `module/controller/action`")),
 				},

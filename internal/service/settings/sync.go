@@ -90,18 +90,45 @@ func planDrift(ctx context.Context, tr transport, path, modelKey string, values 
 	return out, nil
 }
 
+// applyError reports that the settings were saved but an apply endpoint
+// failed, so the change is not yet live.
+type applyError struct{ err error }
+
+func (e *applyError) Error() string { return e.err.Error() }
+func (e *applyError) Unwrap() error { return e.err }
+
 // writeValues writes the declared keys that differ from live, then calls the
 // apply endpoints in order. It errors before any POST when a declared key is
-// missing, and does nothing when every key already matches.
-func writeValues(ctx context.Context, tr transport, path, modelKey string, values map[string]string, apply []string) error {
+// missing. When every key already matches it does nothing, unless
+// applyPending is set: then it only calls the apply endpoints. A failing apply
+// endpoint comes back as *applyError.
+func writeValues(ctx context.Context, tr transport, path, modelKey string, values map[string]string, apply []string, applyPending bool) error {
 	drifted, err := planDrift(ctx, tr, path, modelKey, values)
 	if err != nil {
 		return err
 	}
-	if len(drifted) == 0 {
+	if len(drifted) == 0 && !applyPending {
 		return nil
 	}
+	if len(drifted) > 0 {
+		if err := postSet(ctx, tr, path, modelKey, drifted); err != nil {
+			return err
+		}
+	}
 
+	for _, endpoint := range apply {
+		body, err := tr.post(ctx, endpoint, nil)
+		if err != nil {
+			return &applyError{fmt.Errorf("apply %s: %w", endpoint, err)}
+		}
+		if err := checkApplyResult(body); err != nil {
+			return &applyError{fmt.Errorf("apply %s: %w", endpoint, err)}
+		}
+	}
+	return nil
+}
+
+func postSet(ctx context.Context, tr transport, path, modelKey string, drifted []drift) error {
 	changed := make(map[string]string, len(drifted))
 	for _, d := range drifted {
 		changed[d.key] = d.planned
@@ -115,18 +142,5 @@ func writeValues(ctx context.Context, tr transport, path, modelKey string, value
 	if err != nil {
 		return fmt.Errorf("write %s/set: %w", path, err)
 	}
-	if err := checkSetResult(body); err != nil {
-		return err
-	}
-
-	for _, endpoint := range apply {
-		body, err := tr.post(ctx, endpoint, nil)
-		if err != nil {
-			return fmt.Errorf("apply %s: %w", endpoint, err)
-		}
-		if err := checkApplyResult(body); err != nil {
-			return fmt.Errorf("apply %s: %w", endpoint, err)
-		}
-	}
-	return nil
+	return checkSetResult(body)
 }

@@ -127,7 +127,7 @@ func TestNestedDottedKeyRead(t *testing.T) {
 func TestUnknownKeyErrorsBeforePost(t *testing.T) {
 	tr := newFake(mdnsLive)
 	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
-		map[string]string{"enabled": "0", "nope": "1"}, []string{"mdnsrepeater/service/reconfigure"})
+		map[string]string{"enabled": "0", "nope": "1"}, []string{"mdnsrepeater/service/reconfigure"}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nope")
 	assert.Empty(t, tr.posts)
@@ -136,7 +136,7 @@ func TestUnknownKeyErrorsBeforePost(t *testing.T) {
 func TestEqualValuesNoPostNoApply(t *testing.T) {
 	tr := newFake(mdnsLive)
 	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
-		map[string]string{"enabled": "1", "interfaces": "opt3,lan"}, []string{"mdnsrepeater/service/reconfigure"})
+		map[string]string{"enabled": "1", "interfaces": "opt3,lan"}, []string{"mdnsrepeater/service/reconfigure"}, false)
 	require.NoError(t, err)
 	assert.Empty(t, tr.posts)
 }
@@ -145,7 +145,7 @@ func TestPartialWriteSendsOnlyDifferingKeysThenApplies(t *testing.T) {
 	tr := newFake(mdnsLive)
 	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
 		map[string]string{"enabled": "1", "interfaces": "lan,opt8"},
-		[]string{"mdnsrepeater/service/reconfigure", "mdnsrepeater/service/status"})
+		[]string{"mdnsrepeater/service/reconfigure", "mdnsrepeater/service/status"}, false)
 	require.NoError(t, err)
 	require.Len(t, tr.posts, 3)
 	assert.Equal(t, "mdnsrepeater/settings/set", tr.posts[0].endpoint)
@@ -158,7 +158,7 @@ func TestSetFailedErrorsWithoutApply(t *testing.T) {
 	tr := newFake(mdnsLive)
 	tr.postResp["mdnsrepeater/settings/set"] = `{"result":"failed","validations":{"mdnsrepeater.interfaces":"bad"}}`
 	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
-		map[string]string{"enabled": "0"}, []string{"mdnsrepeater/service/reconfigure"})
+		map[string]string{"enabled": "0"}, []string{"mdnsrepeater/service/reconfigure"}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "mdnsrepeater.interfaces")
 	require.Len(t, tr.posts, 1)
@@ -211,39 +211,83 @@ func TestPathAndApplyPatterns(t *testing.T) {
 	}
 }
 
-func TestUpdateApplyFailureKeepsPriorState(t *testing.T) {
+func updateFixture(t *testing.T, tr *fakeTransport, priorEnabled, planEnabled string, priorApplied bool) (*settingsResource, resource.UpdateRequest, tfsdk.State) {
+	t.Helper()
 	ctx := context.Background()
-	tr := newFake(mdnsLive)
-	tr.postErr = map[string]error{"mdnsrepeater/service/reconfigure": errors.New("boom")}
 	r := &settingsResource{tr: tr}
-
 	var schemaResp resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
 	sch := schemaResp.Schema
 
-	model := func(enabled string) settingsResourceModel {
+	model := func(enabled string, applied bool) settingsResourceModel {
 		vals, diags := types.MapValueFrom(ctx, types.StringType, map[string]string{"enabled": enabled})
 		require.False(t, diags.HasError())
 		apply, diags := types.ListValueFrom(ctx, types.StringType, []string{"mdnsrepeater/service/reconfigure"})
 		require.False(t, diags.HasError())
 		return settingsResourceModel{
 			Id: types.StringValue("mdnsrepeater/settings"), Path: types.StringValue("mdnsrepeater/settings"),
-			ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: apply,
+			ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: apply, Applied: types.BoolValue(applied),
 		}
 	}
-
 	prior := tfsdk.State{Schema: sch}
-	require.False(t, prior.Set(ctx, model("1")).HasError())
+	require.False(t, prior.Set(ctx, model(priorEnabled, priorApplied)).HasError())
 	plan := tfsdk.Plan{Schema: sch}
-	require.False(t, plan.Set(ctx, model("0")).HasError())
+	require.False(t, plan.Set(ctx, model(planEnabled, true)).HasError())
+	return r, resource.UpdateRequest{Plan: plan, State: prior}, prior
+}
+
+func appliedOf(t *testing.T, st tfsdk.State) (enabled string, applied bool) {
+	t.Helper()
+	var m settingsResourceModel
+	require.False(t, st.Get(context.Background(), &m).HasError())
+	var vals map[string]string
+	require.False(t, m.Values.ElementsAs(context.Background(), &vals, false).HasError())
+	return vals["enabled"], m.Applied.ValueBool()
+}
+
+func TestApplyFailureLeavesAppliedFalse(t *testing.T) {
+	ctx := context.Background()
+	tr := newFake(mdnsLive)
+	tr.postErr = map[string]error{"mdnsrepeater/service/reconfigure": errors.New("boom")}
+	r, req, prior := updateFixture(t, tr, "1", "0", true)
 
 	// The framework seeds the response state with the prior state.
-	resp := resource.UpdateResponse{State: tfsdk.State{Schema: sch, Raw: prior.Raw.Copy()}}
-	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: prior}, &resp)
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: req.State.Schema, Raw: prior.Raw.Copy()}}
+	r.Update(ctx, req, &resp)
 
 	require.True(t, resp.Diagnostics.HasError())
 	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), "boom")
+	enabled, applied := appliedOf(t, resp.State)
+	assert.Equal(t, "0", enabled, "the saved values are kept")
+	assert.False(t, applied)
+}
+
+func TestSetFailureKeepsPriorState(t *testing.T) {
+	ctx := context.Background()
+	tr := newFake(mdnsLive)
+	tr.postResp["mdnsrepeater/settings/set"] = `{"result":"failed"}`
+	r, req, prior := updateFixture(t, tr, "1", "0", true)
+
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: req.State.Schema, Raw: prior.Raw.Copy()}}
+	r.Update(ctx, req, &resp)
+
+	require.True(t, resp.Diagnostics.HasError())
 	assert.True(t, resp.State.Raw.Equal(prior.Raw), "prior state kept")
+}
+
+func TestPendingApplyRetriedWithoutPost(t *testing.T) {
+	ctx := context.Background()
+	tr := newFake(mdnsLive) // live enabled = 1, equal to the plan
+	r, req, prior := updateFixture(t, tr, "1", "1", false)
+
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: req.State.Schema, Raw: prior.Raw.Copy()}}
+	r.Update(ctx, req, &resp)
+
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	require.Len(t, tr.posts, 1)
+	assert.Equal(t, "mdnsrepeater/service/reconfigure", tr.posts[0].endpoint, "no set POST")
+	_, applied := appliedOf(t, resp.State)
+	assert.True(t, applied)
 }
 
 func TestModifyPlanWarnsPerDriftedKey(t *testing.T) {
@@ -256,7 +300,7 @@ func TestModifyPlanWarnsPerDriftedKey(t *testing.T) {
 	plan := tfsdk.Plan{Schema: schemaResp.Schema}
 	require.False(t, plan.Set(ctx, settingsResourceModel{
 		Id: types.StringUnknown(), Path: types.StringValue("mdnsrepeater/settings"),
-		ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: types.ListNull(types.StringType),
+		ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: types.ListNull(types.StringType), Applied: types.BoolUnknown(),
 	}).HasError())
 
 	resp := resource.ModifyPlanResponse{Plan: plan}

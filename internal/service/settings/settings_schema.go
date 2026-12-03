@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"regexp"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
@@ -26,6 +27,22 @@ type settingsResourceModel struct {
 	ModelKey types.String `tfsdk:"model_key"`
 	Values   types.Map    `tfsdk:"values"`
 	Apply    types.List   `tfsdk:"apply"`
+	Applied  types.Bool   `tfsdk:"applied"`
+}
+
+// alwaysTrue plans `applied` as true, so a state with applied = false shows a
+// diff and the next apply retries the apply endpoints.
+type alwaysTrue struct{}
+
+func (alwaysTrue) Description(context.Context) string { return "Always plans true." }
+func (m alwaysTrue) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+func (alwaysTrue) PlanModifyBool(_ context.Context, req planmodifier.BoolRequest, resp *planmodifier.BoolResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	resp.PlanValue = types.BoolValue(true)
 }
 
 func settingsResourceSchema() schema.Schema {
@@ -77,6 +94,12 @@ func settingsResourceSchema() schema.Schema {
 					mapvalidator.SizeAtLeast(1),
 					mapvalidator.KeysAre(stringvalidator.RegexMatches(valueKeyPattern, "must be a model node path")),
 				},
+			},
+			"applied": schema.BoolAttribute{
+				Computed: true,
+				MarkdownDescription: "`false` when the settings were saved but an apply endpoint failed. The next apply then " +
+					"calls the apply endpoints again without writing the values.",
+				PlanModifiers: []planmodifier.Bool{alwaysTrue{}},
 			},
 			"apply": schema.ListAttribute{
 				Optional:    true,

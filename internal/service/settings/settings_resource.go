@@ -2,10 +2,13 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
@@ -112,7 +115,11 @@ func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	}
 }
 
-func (r *settingsResource) write(ctx context.Context, data *settingsResourceModel) error {
+// write runs the change and sets data.Applied. It returns an error for any
+// failure; data.Applied is false only when the values were saved but an apply
+// endpoint failed, which the caller persists so the next apply retries.
+func (r *settingsResource) write(ctx context.Context, data *settingsResourceModel, applyPending bool) error {
+	data.Applied = types.BoolValue(true)
 	values, apply, ok, err := planValues(ctx, data)
 	if err != nil {
 		return err
@@ -120,7 +127,26 @@ func (r *settingsResource) write(ctx context.Context, data *settingsResourceMode
 	if !ok {
 		return fmt.Errorf("plan still has unknown values")
 	}
-	return writeValues(ctx, r.tr, data.Path.ValueString(), data.ModelKey.ValueString(), values, apply)
+	err = writeValues(ctx, r.tr, data.Path.ValueString(), data.ModelKey.ValueString(), values, apply, applyPending)
+	var applyErr *applyError
+	if errors.As(err, &applyErr) {
+		data.Applied = types.BoolValue(false)
+	}
+	return err
+}
+
+// finish reports a write result: on an apply failure it still persists the
+// state with applied = false (the framework keeps state set alongside an
+// error), otherwise a failure leaves state untouched.
+func finish(ctx context.Context, state *tfsdk.State, diags *diag.Diagnostics, data *settingsResourceModel, title string, err error) {
+	if err != nil {
+		diags.AddError(title, err.Error())
+		if data.Applied.ValueBool() {
+			return
+		}
+	}
+	data.Id = data.Path
+	diags.Append(state.Set(ctx, data)...)
 }
 
 // Create adopts the singleton: it writes only what differs from live.
@@ -130,13 +156,9 @@ func (r *settingsResource) Create(ctx context.Context, req resource.CreateReques
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.write(ctx, &data); err != nil {
-		resp.Diagnostics.AddError("Unable to adopt settings", err.Error())
-		return
-	}
-	data.Id = data.Path
+	err := r.write(ctx, &data, false)
+	finish(ctx, &resp.State, &resp.Diagnostics, &data, "Unable to adopt settings", err)
 	tflog.Trace(ctx, "adopted settings resource")
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
 func (r *settingsResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -164,20 +186,23 @@ func (r *settingsResource) Read(ctx context.Context, req resource.ReadRequest, r
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
 }
 
-// Update returns an error without touching state on any failure, so the prior
-// state stays and the next apply retries.
+// Update keeps the prior state on a failure before the values are saved. When
+// the values are saved but an apply endpoint fails, it stores the new values
+// with applied = false, so the next plan shows a diff and retries the apply.
 func (r *settingsResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data settingsResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.write(ctx, &data); err != nil {
-		resp.Diagnostics.AddError("Unable to update settings", err.Error())
+	var prior settingsResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	data.Id = data.Path
-	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+	// applied = false means an earlier apply endpoint failed: call them again.
+	err := r.write(ctx, &data, !prior.Applied.IsNull() && !prior.Applied.ValueBool())
+	finish(ctx, &resp.State, &resp.Diagnostics, &data, "Unable to update settings", err)
 }
 
 // Delete removes the resource from state only.

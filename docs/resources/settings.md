@@ -51,4 +51,5 @@ resource "opnsense_settings" "mdnsrepeater" {
 
 ### Read-Only
 
+- `applied` (Boolean) `false` when the settings were saved but an apply endpoint failed. The next apply then calls the apply endpoints again without writing the values.
 - `id` (String) The settings path.

@@ -12,6 +12,7 @@ func Resources(ctx context.Context) []func() resource.Resource {
 		newAliasResource,
 		newCategoryResource,
 		newFilterResource,
+		newInterfaceGroupResource,
 		newNATResource,
 		newNATOneToOneResource,
 		newNATPortForwardResource,

@@ -1,0 +1,271 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type postCall struct {
+	endpoint string
+	body     map[string]any
+}
+
+type fakeTransport struct {
+	getBody  string
+	getErr   error
+	posts    []postCall
+	postResp map[string]string // endpoint -> response body
+	postErr  map[string]error
+}
+
+func (f *fakeTransport) get(_ context.Context, _ string) (json.RawMessage, error) {
+	return json.RawMessage(f.getBody), f.getErr
+}
+
+func (f *fakeTransport) post(_ context.Context, endpoint string, body map[string]any) (json.RawMessage, error) {
+	f.posts = append(f.posts, postCall{endpoint, body})
+	if err := f.postErr[endpoint]; err != nil {
+		return nil, err
+	}
+	if resp, ok := f.postResp[endpoint]; ok {
+		return json.RawMessage(resp), nil
+	}
+	return json.RawMessage(`{"status":"ok"}`), nil
+}
+
+const mdnsLive = `{"mdnsrepeater":{
+  "enabled":"1",
+  "interfaces":{"lan":{"value":"LAN","selected":1},"opt3":{"value":"IoT","selected":1},"opt8":{"value":"Guest","selected":0},"wan":{"value":"WAN","selected":0}},
+  "nested":{"deep":"x"}
+}}`
+
+func newFake(live string) *fakeTransport {
+	return &fakeTransport{
+		getBody:  live,
+		postResp: map[string]string{"mdnsrepeater/settings/set": `{"result":"saved"}`},
+	}
+}
+
+func TestListCompareAsSets(t *testing.T) {
+	tr := newFake(mdnsLive)
+	vals := map[string]string{"interfaces": "opt3,lan", "enabled": "1"}
+
+	drifted, err := planDrift(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater", vals)
+	require.NoError(t, err)
+	assert.Empty(t, drifted, "an order-only difference is no diff")
+
+	drifted, err = planDrift(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"interfaces": "lan,opt8"})
+	require.NoError(t, err)
+	assert.Equal(t, []drift{{"interfaces", "lan,opt3", "lan,opt8"}}, drifted)
+}
+
+func TestReadKeepsConfiguredStringWhenEqualElseLive(t *testing.T) {
+	tr := newFake(mdnsLive)
+	got, err := readValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"interfaces": "opt3,lan", "enabled": "0"})
+	require.NoError(t, err)
+	assert.Equal(t, "opt3,lan", got["interfaces"], "configured order kept when sets are equal")
+	assert.Equal(t, "1", got["enabled"], "live value when different")
+}
+
+func TestParseLiveCollapse(t *testing.T) {
+	tests := map[string]struct {
+		raw      string
+		isList   bool
+		selected []string
+		scalar   string
+	}{
+		"option map in stored order": {`{"b":{"value":"B","selected":"1"},"a":{"value":"A","selected":1},"c":{"value":"C","selected":0}}`, true, []string{"b", "a"}, ""},
+		"json array of options":      {`[{"value":"x","selected":0},{"value":"y","selected":1},{"value":"z","selected":1}]`, true, []string{"1", "2"}, ""},
+		"empty option map":           {`{}`, true, []string{}, ""},
+		"string":                     {`"hello"`, false, nil, "hello"},
+		"number":                     {`5`, false, nil, "5"},
+		"null":                       {`null`, false, nil, ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			v, err := parseLive(json.RawMessage(tc.raw))
+			require.NoError(t, err)
+			assert.Equal(t, tc.isList, v.isList)
+			assert.Equal(t, tc.selected, v.selected)
+			assert.Equal(t, tc.scalar, v.scalar)
+		})
+	}
+	_, err := parseLive(json.RawMessage(`{"deep":"x"}`))
+	assert.Error(t, err, "a container is not a field")
+}
+
+func TestBuildPayloadNestsDottedKeys(t *testing.T) {
+	got, err := buildPayload("m", map[string]string{"enabled": "1", "general.a": "x", "general.b": "y"})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"m": map[string]any{
+		"enabled": "1",
+		"general": map[string]any{"a": "x", "b": "y"},
+	}}, got)
+
+	_, err = buildPayload("m", map[string]string{"a": "1", "a.b": "2"})
+	assert.Error(t, err)
+}
+
+func TestNestedDottedKeyRead(t *testing.T) {
+	tr := newFake(mdnsLive)
+	drifted, err := planDrift(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"nested.deep": "y"})
+	require.NoError(t, err)
+	assert.Equal(t, []drift{{"nested.deep", "x", "y"}}, drifted)
+}
+
+func TestUnknownKeyErrorsBeforePost(t *testing.T) {
+	tr := newFake(mdnsLive)
+	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"enabled": "0", "nope": "1"}, []string{"mdnsrepeater/service/reconfigure"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "nope")
+	assert.Empty(t, tr.posts)
+}
+
+func TestEqualValuesNoPostNoApply(t *testing.T) {
+	tr := newFake(mdnsLive)
+	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"enabled": "1", "interfaces": "opt3,lan"}, []string{"mdnsrepeater/service/reconfigure"})
+	require.NoError(t, err)
+	assert.Empty(t, tr.posts)
+}
+
+func TestPartialWriteSendsOnlyDifferingKeysThenApplies(t *testing.T) {
+	tr := newFake(mdnsLive)
+	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"enabled": "1", "interfaces": "lan,opt8"},
+		[]string{"mdnsrepeater/service/reconfigure", "mdnsrepeater/service/status"})
+	require.NoError(t, err)
+	require.Len(t, tr.posts, 3)
+	assert.Equal(t, "mdnsrepeater/settings/set", tr.posts[0].endpoint)
+	assert.Equal(t, map[string]any{"mdnsrepeater": map[string]any{"interfaces": "lan,opt8"}}, tr.posts[0].body)
+	assert.Equal(t, "mdnsrepeater/service/reconfigure", tr.posts[1].endpoint)
+	assert.Equal(t, "mdnsrepeater/service/status", tr.posts[2].endpoint)
+}
+
+func TestSetFailedErrorsWithoutApply(t *testing.T) {
+	tr := newFake(mdnsLive)
+	tr.postResp["mdnsrepeater/settings/set"] = `{"result":"failed","validations":{"mdnsrepeater.interfaces":"bad"}}`
+	err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+		map[string]string{"enabled": "0"}, []string{"mdnsrepeater/service/reconfigure"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "mdnsrepeater.interfaces")
+	require.Len(t, tr.posts, 1)
+}
+
+func TestCheckApplyResult(t *testing.T) {
+	for body, ok := range map[string]bool{
+		`{"status":"ok"}`:         true,
+		`{"status":"OK"}`:         true,
+		`{"result":"ok"}`:         true,
+		`{"result":"done"}`:       true,
+		`{"status":"failed"}`:     false,
+		`{"result":"Failed"}`:     false,
+		`{"result":"some error"}`: false,
+		`{}`:                      false,
+		`<html>`:                  false,
+	} {
+		err := checkApplyResult(json.RawMessage(body))
+		assert.Equal(t, ok, err == nil, body)
+		if err != nil {
+			assert.Contains(t, err.Error(), body)
+		}
+	}
+}
+
+func TestPathAndApplyPatterns(t *testing.T) {
+	tests := []struct {
+		name  string
+		match func(string) bool
+		in    string
+		want  bool
+	}{
+		{"path ok", pathPattern.MatchString, "mdnsrepeater/settings", true},
+		{"path digits underscore", pathPattern.MatchString, "a_1/b_2", true},
+		{"path leading slash", pathPattern.MatchString, "/mdnsrepeater/settings", false},
+		{"path three parts", pathPattern.MatchString, "a/b/c", false},
+		{"path traversal", pathPattern.MatchString, "a/../b", false},
+		{"path uppercase", pathPattern.MatchString, "a/B", false},
+		{"path query", pathPattern.MatchString, "a/b?x=1", false},
+		{"apply ok", applyPattern.MatchString, "mdnsrepeater/service/reconfigure", true},
+		{"apply two parts", applyPattern.MatchString, "a/b", false},
+		{"apply four parts", applyPattern.MatchString, "a/b/c/d", false},
+		{"apply uppercase", applyPattern.MatchString, "a/b/reconfigureAll", false},
+		{"apply trailing slash", applyPattern.MatchString, "a/b/c/", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.match(tc.in))
+		})
+	}
+}
+
+func TestUpdateApplyFailureKeepsPriorState(t *testing.T) {
+	ctx := context.Background()
+	tr := newFake(mdnsLive)
+	tr.postErr = map[string]error{"mdnsrepeater/service/reconfigure": errors.New("boom")}
+	r := &settingsResource{tr: tr}
+
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+	sch := schemaResp.Schema
+
+	model := func(enabled string) settingsResourceModel {
+		vals, diags := types.MapValueFrom(ctx, types.StringType, map[string]string{"enabled": enabled})
+		require.False(t, diags.HasError())
+		apply, diags := types.ListValueFrom(ctx, types.StringType, []string{"mdnsrepeater/service/reconfigure"})
+		require.False(t, diags.HasError())
+		return settingsResourceModel{
+			Id: types.StringValue("mdnsrepeater/settings"), Path: types.StringValue("mdnsrepeater/settings"),
+			ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: apply,
+		}
+	}
+
+	prior := tfsdk.State{Schema: sch}
+	require.False(t, prior.Set(ctx, model("1")).HasError())
+	plan := tfsdk.Plan{Schema: sch}
+	require.False(t, plan.Set(ctx, model("0")).HasError())
+
+	// The framework seeds the response state with the prior state.
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: sch, Raw: prior.Raw.Copy()}}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: prior}, &resp)
+
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), "boom")
+	assert.True(t, resp.State.Raw.Equal(prior.Raw), "prior state kept")
+}
+
+func TestModifyPlanWarnsPerDriftedKey(t *testing.T) {
+	ctx := context.Background()
+	r := &settingsResource{tr: newFake(mdnsLive)}
+	var schemaResp resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+
+	vals, _ := types.MapValueFrom(ctx, types.StringType, map[string]string{"enabled": "0", "interfaces": "opt3,lan"})
+	plan := tfsdk.Plan{Schema: schemaResp.Schema}
+	require.False(t, plan.Set(ctx, settingsResourceModel{
+		Id: types.StringUnknown(), Path: types.StringValue("mdnsrepeater/settings"),
+		ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: types.ListNull(types.StringType),
+	}).HasError())
+
+	resp := resource.ModifyPlanResponse{Plan: plan}
+	r.ModifyPlan(ctx, resource.ModifyPlanRequest{Plan: plan}, &resp)
+
+	require.False(t, resp.Diagnostics.HasError())
+	require.Equal(t, 1, resp.Diagnostics.WarningsCount())
+	detail := resp.Diagnostics.Warnings()[0].Detail()
+	assert.Contains(t, detail, `"enabled"`)
+	assert.Contains(t, detail, `"1" live`)
+	assert.Contains(t, detail, `planned "0"`)
+}

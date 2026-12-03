@@ -58,6 +58,7 @@ func subnetResourceSchema() schema.Schema {
 			"so the tailnet drops for a few seconds. The node is not logged in again.\n\n" +
 			"~> **Apply from the LAN with Tailscale off on the operator machine.** Over the tailnet the API answers 403 and the restart cuts its own request (homelab-infra#1507).\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the subnet back and fails when OPNsense returned different values for `subnet` or `description`.\n\n" +
+			"~> **A failed reconfigure leaves no diff.** If the save succeeds but the reconfigure fails, the subnet is stored, so a later plan of an update or delete shows no change. Check `tailscale/status` after every apply.\n\n" +
 			"-> **Approval.** Advertised routes stay pending until they are approved in the tailnet admin console, unless `autoApprovers` in the tailnet policy covers them.\n\n" +
 			"~> **Protect live subnets.** Removing a subnet withdraws the route from the tailnet; set `lifecycle { prevent_destroy = true }` on subnets that are in use.\n\n" +
 			"The plugin settings singleton and `loginServer` are managed with `opnsense_settings` (`tailscale/settings` with `model_key = \"settings\"`, " +
@@ -67,7 +68,7 @@ func subnetResourceSchema() schema.Schema {
 		Attributes: map[string]schema.Attribute{
 			"subnet": schema.StringAttribute{
 				MarkdownDescription: "Subnet to advertise, in canonical CIDR form with zero host bits, IPv4 or IPv6 and lowercase, for example `192.0.2.0/24`. " +
-					"`any` and a `/0` prefix are rejected. Changing it updates the subnet in place.",
+					"`any`, a `/0` prefix and anything overlapping the Tailscale 4via6 range `fd7a:115c:a1e0:b1a::/64` are rejected (4via6 is not supported). Changing it updates the subnet in place.",
 				Required:   true,
 				Validators: []validator.String{canonicalCIDR{}},
 			},
@@ -107,6 +108,11 @@ func (canonicalCIDR) ValidateString(ctx context.Context, req validator.StringReq
 	}
 }
 
+// via6 is Tailscale's 4via6 range. `tailscale up` validates every route inside it
+// as a 4via6 prefix (a /96 or longer with a site ID of at most 0xffff) and fails
+// the whole advertise-routes list on one bad value.
+var via6 = netip.MustParsePrefix("fd7a:115c:a1e0:b1a::/64")
+
 // cidrProblem returns why s is not an acceptable subnet, or "" when it is.
 func cidrProblem(s string) string {
 	p, err := netip.ParsePrefix(s)
@@ -115,6 +121,9 @@ func cidrProblem(s string) string {
 	}
 	if p.Bits() == 0 {
 		return fmt.Sprintf("A /0 prefix would advertise every route, got %q.", s)
+	}
+	if via6.Overlaps(p) {
+		return fmt.Sprintf("%q overlaps the Tailscale 4via6 range %s, which this resource does not support: tailscale rejects such routes and then applies no subnet or settings change.", s, via6)
 	}
 	if canon := p.Masked().String(); canon != s {
 		return fmt.Sprintf("Expected the canonical form %q (zero host bits, lowercase), got %q.", canon, s)

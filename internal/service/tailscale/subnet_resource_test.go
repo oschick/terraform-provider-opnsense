@@ -53,11 +53,13 @@ func TestSchemaShape(t *testing.T) {
 }
 
 type fakeCore struct {
-	mu     sync.Mutex
-	stored map[string]any
-	noop   bool
-	posts  []map[string]any
-	paths  []string
+	mu      sync.Mutex
+	stored  map[string]any
+	noop    bool
+	failAdd bool
+	failGet bool
+	posts   []map[string]any
+	paths   []string
 }
 
 func newFake(t *testing.T, seed map[string]any) (*fakeCore, opnsense.Client) {
@@ -72,6 +74,9 @@ func newFake(t *testing.T, seed map[string]any) (*fakeCore, opnsense.Client) {
 		switch {
 		case parts[0] == "service":
 			_, _ = io.WriteString(w, `{"status":"ok"}`)
+		case parts[1] == "addSubnet" && f.failAdd, parts[1] == "getSubnet" && f.failGet:
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, `{"message":"boom"}`)
 		case parts[1] == "addSubnet" || parts[1] == "setSubnet":
 			body, _ := io.ReadAll(r.Body)
 			var wrapped map[string]map[string]any
@@ -258,4 +263,28 @@ func TestSubnetValidation(t *testing.T) {
 		canonicalCIDR{}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: v}, resp)
 		assert.False(t, resp.Diagnostics.HasError())
 	}
+}
+
+func TestCreateAddFailureLeavesNoState(t *testing.T) {
+	fake, client := newFake(t, nil)
+	fake.failAdd = true
+	r := newSubnetResource().(*subnetResource)
+	r.client = client
+	m := subnetModel()
+	resp := runCreate(t, r, &m)
+	require.True(t, resp.Diagnostics.HasError())
+	assert.True(t, resp.State.Raw.IsNull(), "no id, so nothing is tracked")
+}
+
+func TestCreateReadBackFailureKeepsSentValues(t *testing.T) {
+	fake, client := newFake(t, nil)
+	fake.failGet = true
+	r := newSubnetResource().(*subnetResource)
+	r.client = client
+	m := subnetModel()
+	resp := runCreate(t, r, &m)
+	require.True(t, resp.Diagnostics.HasError())
+	var got subnetResourceModel
+	require.False(t, resp.State.Get(context.Background(), &got).HasError())
+	assert.Equal(t, m, got, "state takes what was sent and keeps the id")
 }

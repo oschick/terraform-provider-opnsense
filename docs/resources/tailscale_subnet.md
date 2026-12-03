@@ -7,6 +7,7 @@ description: |-
   ~> Every create, update or delete restarts tailscaled. The plugin reconfigures with a forced restart: tailscale0 is destroyed and tailscale up runs again, so the tailnet drops for a few seconds. The node is not logged in again.
   ~> Apply from the LAN with Tailscale off on the operator machine. Over the tailnet the API answers 403 and the restart cuts its own request (homelab-infra#1507).
   ~> Writes are verified. After every write the provider reads the subnet back and fails when OPNsense returned different values for subnet or description.
+  ~> A failed reconfigure leaves no diff. If the save succeeds but the reconfigure fails, the subnet is stored, so a later plan of an update or delete shows no change. Check tailscale/status after every apply.
   -> Approval. Advertised routes stay pending until they are approved in the tailnet admin console, unless autoApprovers in the tailnet policy covers them.
   ~> Protect live subnets. Removing a subnet withdraws the route from the tailnet; set lifecycle { prevent_destroy = true } on subnets that are in use.
   The plugin settings singleton and loginServer are managed with opnsense_settings (tailscale/settings with model_key = "settings", tailscale/authentication with model_key = "authentication", apply endpoint tailscale/service/reconfigure). preAuthKey stays unmanaged: it is only used while the node is not logged in.
@@ -21,6 +22,8 @@ Subnet routes advertised by the Tailscale plugin (os-tailscale). Import takes th
 ~> **Apply from the LAN with Tailscale off on the operator machine.** Over the tailnet the API answers 403 and the restart cuts its own request (homelab-infra#1507).
 
 ~> **Writes are verified.** After every write the provider reads the subnet back and fails when OPNsense returned different values for `subnet` or `description`.
+
+~> **A failed reconfigure leaves no diff.** If the save succeeds but the reconfigure fails, the subnet is stored, so a later plan of an update or delete shows no change. Check `tailscale/status` after every apply.
 
 -> **Approval.** Advertised routes stay pending until they are approved in the tailnet admin console, unless `autoApprovers` in the tailnet policy covers them.
 
@@ -46,7 +49,7 @@ resource "opnsense_tailscale_subnet" "lan" {
 
 ### Required
 
-- `subnet` (String) Subnet to advertise, in canonical CIDR form with zero host bits, IPv4 or IPv6 and lowercase, for example `192.0.2.0/24`. `any` and a `/0` prefix are rejected. Changing it updates the subnet in place.
+- `subnet` (String) Subnet to advertise, in canonical CIDR form with zero host bits, IPv4 or IPv6 and lowercase, for example `192.0.2.0/24`. `any`, a `/0` prefix and anything overlapping the Tailscale 4via6 range `fd7a:115c:a1e0:b1a::/64` are rejected (4via6 is not supported). Changing it updates the subnet in place.
 
 ### Optional
 

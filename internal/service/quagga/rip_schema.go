@@ -7,9 +7,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -49,16 +50,20 @@ func ripResourceSchema() schema.Schema {
 				},
 			},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Enable the RIP routing daemon. Defaults to `false`.",
+				MarkdownDescription: "Enable the RIP routing daemon. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"version": schema.StringAttribute{
-				MarkdownDescription: "RIP protocol version to use. `\"1\"` uses broadcast updates; `\"2\"` uses multicast updates and supports CIDR. Defaults to `\"2\"`.",
+				MarkdownDescription: "RIP protocol version to use. `\"1\"` uses broadcast updates; `\"2\"` uses multicast updates and supports CIDR. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString("2"),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 				Validators: []validator.String{
 					stringvalidator.OneOf("1", "2"),
 				},
@@ -68,12 +73,18 @@ func ripResourceSchema() schema.Schema {
 				MarkdownDescription: "Set of network prefixes (CIDR notation) to enable RIP on. RIP will send and receive updates on interfaces that belong to these networks.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"passive_interfaces": schema.SetAttribute{
 				ElementType:         types.StringType,
 				MarkdownDescription: "Set of interface names to make passive. Passive interfaces do not send RIP updates but still advertise their connected networks.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"redistribute": schema.SetAttribute{
 				ElementType: types.StringType,
@@ -81,6 +92,9 @@ func ripResourceSchema() schema.Schema {
 					"Valid values: `\"bgp\"`, `\"connected\"`, `\"kernel\"`, `\"ospf\"`, `\"static\"`.",
 				Optional: true,
 				Computed: true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
 				Validators: []validator.Set{
 					setvalidator.ValueStringsAre(
 						stringvalidator.OneOf("bgp", "connected", "kernel", "ospf", "static"),
@@ -91,6 +105,9 @@ func ripResourceSchema() schema.Schema {
 				MarkdownDescription: "Default metric assigned to redistributed routes. Use `-1` to leave unset.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}

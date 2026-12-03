@@ -40,10 +40,10 @@ resource "opnsense_quagga_ospf6" "ospf6" {
 
 ### Optional
 
-- `carp_demote` (Boolean) Increase the CARP demotion counter while OSPFv3 is not fully converged, causing CARP to prefer the peer until OSPFv3 is ready. Defaults to `false`.
-- `enabled` (Boolean) Enable the OSPFv3 routing daemon. Defaults to `false`.
-- `originate` (Boolean) Originate and advertise an OSPFv3 default route into the OSPFv3 domain. Defaults to `false`.
-- `originate_always` (Boolean) Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Defaults to `false`.
+- `carp_demote` (Boolean) Increase the CARP demotion counter while OSPFv3 is not fully converged, causing CARP to prefer the peer until OSPFv3 is ready. Unset keeps the live value.
+- `enabled` (Boolean) Enable the OSPFv3 routing daemon. Unset keeps the live value.
+- `originate` (Boolean) Originate and advertise an OSPFv3 default route into the OSPFv3 domain. Unset keeps the live value.
+- `originate_always` (Boolean) Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Unset keeps the live value.
 - `originate_metric` (Number) Metric value assigned to the originated default route. Use `-1` to leave unset.
 - `router_id` (String) OSPFv3 router ID in IPv4 dotted-decimal notation (e.g. `"10.0.0.1"`). Leave empty to use the highest interface IP address.
 

@@ -41,11 +41,11 @@ resource "opnsense_quagga_rip" "rip" {
 ### Optional
 
 - `default_metric` (Number) Default metric assigned to redistributed routes. Use `-1` to leave unset.
-- `enabled` (Boolean) Enable the RIP routing daemon. Defaults to `false`.
+- `enabled` (Boolean) Enable the RIP routing daemon. Unset keeps the live value.
 - `networks` (Set of String) Set of network prefixes (CIDR notation) to enable RIP on. RIP will send and receive updates on interfaces that belong to these networks.
 - `passive_interfaces` (Set of String) Set of interface names to make passive. Passive interfaces do not send RIP updates but still advertise their connected networks.
 - `redistribute` (Set of String) Set of routing protocols whose routes should be redistributed into RIP. Valid values: `"bgp"`, `"connected"`, `"kernel"`, `"ospf"`, `"static"`.
-- `version` (String) RIP protocol version to use. `"1"` uses broadcast updates; `"2"` uses multicast updates and supports CIDR. Defaults to `"2"`.
+- `version` (String) RIP protocol version to use. `"1"` uses broadcast updates; `"2"` uses multicast updates and supports CIDR. Unset keeps the live value.
 
 ### Read-Only
 

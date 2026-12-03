@@ -6,7 +6,6 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/quagga"
 	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,23 +25,7 @@ func TestBgpNeighborSchemaNewFieldsKeepLiveValue(t *testing.T) {
 	} {
 		a, ok := attrs[name]
 		require.True(t, ok, name)
-		assert.True(t, a.IsOptional(), name)
-		assert.True(t, a.IsComputed(), name)
-
-		var hasDefault bool
-		var modifiers int
-		switch v := a.(type) {
-		case schema.StringAttribute:
-			hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
-		case schema.BoolAttribute:
-			hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
-		case schema.SetAttribute:
-			hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
-		default:
-			t.Fatalf("%s: unexpected attribute type %T", name, a)
-		}
-		assert.False(t, hasDefault, "%s must not have a static default", name)
-		assert.Equal(t, 1, modifiers, "%s needs UseStateForUnknown", name)
+		assertKeepsLiveValue(t, name, a)
 	}
 }
 
@@ -151,4 +134,22 @@ func TestBgpNeighborStructToSchemaFillsNewFields(t *testing.T) {
 func TestBgpNeighborMD5PasswordSensitive(t *testing.T) {
 	assert.True(t, quaggaBGPNeighborResourceSchema().Attributes["md5_password"].IsSensitive())
 	assert.True(t, bgpNeighborDataSourceSchema().Attributes["md5_password"].IsSensitive())
+}
+
+func TestBgpNeighborKeepsLiveCredentialsAndTimers(t *testing.T) {
+	attrs := quaggaBGPNeighborResourceSchema().Attributes
+	for _, name := range []string{"md5_password", "keep_alive", "hold_down"} {
+		assertKeepsLiveValue(t, name, attrs[name])
+	}
+}
+
+func TestBgpNeighborUnknownTimersAreSentEmpty(t *testing.T) {
+	m := newBgpNeighborModel(types.StringValue(""))
+	m.KeepAlive, m.HoldDown = types.Int64Unknown(), types.Int64Unknown()
+	m.SoftReconfigurationInbound = types.BoolUnknown()
+	st, err := convertBGPNeighborSchemaToStruct(m)
+	require.NoError(t, err)
+	assert.Equal(t, "", st.KeepAlive)
+	assert.Equal(t, "", st.HoldDown)
+	assert.Equal(t, "", st.SoftReconfigurationInbound)
 }

@@ -107,7 +107,13 @@ func (r *bgpNeighborResource) Create(ctx context.Context, req resource.CreateReq
 		// Keep the created neighbor tracked; state may not hold unknown values.
 		data.RemoteASMode, data.LocalAS = nullIfUnknown(data.RemoteASMode), nullIfUnknown(data.LocalAS)
 		data.RemovePrivateAS, data.AllowASIn = nullIfUnknown(data.RemovePrivateAS), nullIfUnknown(data.AllowASIn)
-		data.PeerGroup = nullIfUnknown(data.PeerGroup)
+		data.PeerGroup, data.Password = nullIfUnknown(data.PeerGroup), nullIfUnknown(data.Password)
+		if data.KeepAlive.IsUnknown() {
+			data.KeepAlive = types.Int64Null()
+		}
+		if data.HoldDown.IsUnknown() {
+			data.HoldDown = types.Int64Null()
+		}
 		if data.SoftReconfigurationInbound.IsUnknown() {
 			data.SoftReconfigurationInbound = types.BoolNull()
 		}

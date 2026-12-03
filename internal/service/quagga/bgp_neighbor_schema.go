@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -87,10 +88,12 @@ func quaggaBGPNeighborResourceSchema() schema.Schema {
 			},
 			"md5_password": schema.StringAttribute{
 				Sensitive:           true,
-				MarkdownDescription: "The password for BGP authentication. Defaults to `\"\"`.",
+				MarkdownDescription: "The password for BGP authentication. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"weight": schema.Int64Attribute{
 				MarkdownDescription: "Specify a default weight value for the neighbor’s routes. Defaults to `-1`.",
@@ -153,16 +156,20 @@ func quaggaBGPNeighborResourceSchema() schema.Schema {
 				Default:             booldefault.StaticBool(false),
 			},
 			"keep_alive": schema.Int64Attribute{
-				MarkdownDescription: "Enable Keepalive timer to check if the neighbor is still up. Defaults to `60`.",
+				MarkdownDescription: "Enable Keepalive timer to check if the neighbor is still up. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             int64default.StaticInt64(60),
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"hold_down": schema.Int64Attribute{
-				MarkdownDescription: "The time in seconds when a neighbor is considered dead. This is usually 3 times the keepalive timer. Defaults to `180`.",
+				MarkdownDescription: "The time in seconds when a neighbor is considered dead. This is usually 3 times the keepalive timer. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             int64default.StaticInt64(180),
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"connect_timer": schema.Int64Attribute{
 				MarkdownDescription: "The time in seconds how fast a neighbor tries to reconnect. Defaults to `-1`.",
@@ -461,8 +468,8 @@ func convertBGPNeighborSchemaToStruct(d *bgpNeighborResourceModel) (*quagga.BGPN
 		MultiProtocol:         tools.BoolToString(d.MultiProtocol.ValueBool()),
 		RRClient:              tools.BoolToString(d.RRClient.ValueBool()),
 		BFD:                   tools.BoolToString(d.BFD.ValueBool()),
-		KeepAlive:             tools.Int64ToString(d.KeepAlive.ValueInt64()),
-		HoldDown:              tools.Int64ToString(d.HoldDown.ValueInt64()),
+		KeepAlive:             int64OrEmpty(d.KeepAlive),
+		HoldDown:              int64OrEmpty(d.HoldDown),
 		ConnectTimer:          tools.Int64ToStringNegative(d.ConnectTimer.ValueInt64()),
 		DefaultRoute:          tools.BoolToString(d.DefaultRoute.ValueBool()),
 		ASOverride:            tools.BoolToString(d.ASOverride.ValueBool()),
@@ -475,7 +482,7 @@ func convertBGPNeighborSchemaToStruct(d *bgpNeighborResourceModel) (*quagga.BGPN
 
 		RemoteASMode:               api.SelectedMap(d.RemoteASMode.ValueString()),
 		LocalAS:                    d.LocalAS.ValueString(),
-		SoftReconfigurationInbound: tools.BoolToString(d.SoftReconfigurationInbound.ValueBool()),
+		SoftReconfigurationInbound: boolOrEmpty(d.SoftReconfigurationInbound),
 		RemovePrivateAS:            api.SelectedMap(d.RemovePrivateAS.ValueString()),
 		AllowASIn:                  api.SelectedMap(d.AllowASIn.ValueString()),
 		Capabilities:               api.SelectedMapList(tools.SetToStringSlice(d.Capabilities)),
@@ -530,4 +537,21 @@ func convertBGPNeighborStructToSchema(d *quagga.BGPNeighbor) (*bgpNeighborResour
 		Capabilities:               tools.StringSliceToSet([]string(d.Capabilities)),
 		PeerGroup:                  types.StringValue(d.PeerGroup.String()),
 	}, nil
+}
+
+// int64OrEmpty and boolOrEmpty send an empty string for an unknown or null
+// value (an unset attribute on create) so OPNsense applies its own default,
+// instead of the zero value.
+func int64OrEmpty(v types.Int64) string {
+	if v.IsNull() || v.IsUnknown() {
+		return ""
+	}
+	return tools.Int64ToString(v.ValueInt64())
+}
+
+func boolOrEmpty(v types.Bool) string {
+	if v.IsNull() || v.IsUnknown() {
+		return ""
+	}
+	return tools.BoolToString(v.ValueBool())
 }

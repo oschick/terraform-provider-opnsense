@@ -107,7 +107,10 @@ func (r *ospfResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	_, err = r.client.Quagga().OSPFSet(ctx, resourceStruct)
+	setResult, err := r.client.Quagga().OSPFSet(ctx, resourceStruct)
+	if err == nil {
+		err = checkSetResult(setResult.Result, setResult.Validations)
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to update quagga OSPF settings, got error: %s", err))

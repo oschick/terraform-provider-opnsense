@@ -39,7 +39,7 @@ resource "opnsense_quagga_bfd" "bfd" {
 
 ### Optional
 
-- `enabled` (Boolean) Enable the BFD daemon. BFD provides fast failure detection for routing protocols such as BGP and OSPF. Defaults to `false`.
+- `enabled` (Boolean) Enable the BFD daemon. BFD provides fast failure detection for routing protocols such as BGP and OSPF. Unset keeps the live value.
 
 ### Read-Only
 

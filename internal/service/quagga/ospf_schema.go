@@ -5,9 +5,10 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/quagga"
 	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -49,56 +50,77 @@ func ospfResourceSchema() schema.Schema {
 				},
 			},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Enable the OSPF routing daemon. Defaults to `false`.",
+				MarkdownDescription: "Enable the OSPF routing daemon. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"carp_demote": schema.BoolAttribute{
-				MarkdownDescription: "Increase the CARP demotion counter while OSPF is not fully converged, causing CARP to prefer the peer until OSPF is ready. Defaults to `false`.",
+				MarkdownDescription: "Increase the CARP demotion counter while OSPF is not fully converged, causing CARP to prefer the peer until OSPF is ready. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"router_id": schema.StringAttribute{
 				MarkdownDescription: "OSPF router ID in IPv4 dotted-decimal notation (e.g. `\"10.0.0.1\"`). Leave empty to use the highest interface IP address.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"cost_reference": schema.Int64Attribute{
 				MarkdownDescription: "Reference bandwidth in Mbps used to calculate interface cost. Interfaces with a speed of `cost_reference` Mbps receive a cost of 1. Use `-1` to leave unset.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"log_adjacency_changes": schema.BoolAttribute{
-				MarkdownDescription: "Log a message when an OSPF adjacency changes state. Defaults to `false`.",
+				MarkdownDescription: "Log a message when an OSPF adjacency changes state. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"originate": schema.BoolAttribute{
-				MarkdownDescription: "Originate and advertise an OSPF default route (type-5 LSA) into the OSPF domain. Defaults to `false`.",
+				MarkdownDescription: "Originate and advertise an OSPF default route (type-5 LSA) into the OSPF domain. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"originate_always": schema.BoolAttribute{
-				MarkdownDescription: "Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Defaults to `false`.",
+				MarkdownDescription: "Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"originate_metric": schema.Int64Attribute{
 				MarkdownDescription: "Metric value assigned to the originated default route. Use `-1` to leave unset.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 			"passive_interfaces": schema.SetAttribute{
 				ElementType:         types.StringType,
 				MarkdownDescription: "Set of interface names to make passive. Passive interfaces do not send or receive OSPF Hello packets but still advertise their connected networks.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}

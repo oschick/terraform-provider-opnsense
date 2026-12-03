@@ -6,9 +6,8 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -49,43 +48,55 @@ func generalResourceSchema() schema.Schema {
 				},
 			},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Enable the Quagga routing daemon. Defaults to `false`.",
+				MarkdownDescription: "Enable the Quagga routing daemon. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"profile": schema.StringAttribute{
-				MarkdownDescription: "Select the Quagga profile. `traditional` follows the original FRRouting defaults; `datacenter` enables a more aggressive timers and additional features suitable for datacenter deployments. Defaults to `\"traditional\"`.",
+				MarkdownDescription: "Select the Quagga profile. `traditional` follows the original FRRouting defaults; `datacenter` enables a more aggressive timers and additional features suitable for datacenter deployments. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString("traditional"),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 				Validators: []validator.String{
 					stringvalidator.OneOf("traditional", "datacenter"),
 				},
 			},
 			"enable_carp": schema.BoolAttribute{
-				MarkdownDescription: "Enable CARP support. When enabled, Quagga adjusts its behaviour based on the CARP master/backup state. Defaults to `false`.",
+				MarkdownDescription: "Enable CARP support. When enabled, Quagga adjusts its behaviour based on the CARP master/backup state. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"enable_syslog": schema.BoolAttribute{
-				MarkdownDescription: "Send Quagga log output to syslog. Defaults to `true`.",
+				MarkdownDescription: "Send Quagga log output to syslog. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"enable_snmp": schema.BoolAttribute{
-				MarkdownDescription: "Enable SNMP support via the agentx protocol. Defaults to `false`.",
+				MarkdownDescription: "Enable SNMP support via the agentx protocol. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"syslog_level": schema.StringAttribute{
-				MarkdownDescription: "The syslog verbosity level for Quagga log messages. Defaults to `\"notifications\"`.",
+				MarkdownDescription: "The syslog verbosity level for Quagga log messages. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString("notifications"),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 				Validators: []validator.String{
 					stringvalidator.OneOf(
 						"critical",
@@ -100,10 +111,12 @@ func generalResourceSchema() schema.Schema {
 				},
 			},
 			"fw_rules": schema.BoolAttribute{
-				MarkdownDescription: "Automatically install firewall rules to allow routing protocol traffic (BGP, OSPF, etc.). Defaults to `true`.",
+				MarkdownDescription: "Automatically install firewall rules to allow routing protocol traffic (BGP, OSPF, etc.). Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}

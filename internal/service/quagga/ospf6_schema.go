@@ -4,9 +4,9 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/quagga"
 	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -45,39 +45,52 @@ func ospf6ResourceSchema() schema.Schema {
 				},
 			},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Enable the OSPFv3 routing daemon. Defaults to `false`.",
+				MarkdownDescription: "Enable the OSPFv3 routing daemon. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"carp_demote": schema.BoolAttribute{
-				MarkdownDescription: "Increase the CARP demotion counter while OSPFv3 is not fully converged, causing CARP to prefer the peer until OSPFv3 is ready. Defaults to `false`.",
+				MarkdownDescription: "Increase the CARP demotion counter while OSPFv3 is not fully converged, causing CARP to prefer the peer until OSPFv3 is ready. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"router_id": schema.StringAttribute{
 				MarkdownDescription: "OSPFv3 router ID in IPv4 dotted-decimal notation (e.g. `\"10.0.0.1\"`). Leave empty to use the highest interface IP address.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString(""),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"originate": schema.BoolAttribute{
-				MarkdownDescription: "Originate and advertise an OSPFv3 default route into the OSPFv3 domain. Defaults to `false`.",
+				MarkdownDescription: "Originate and advertise an OSPFv3 default route into the OSPFv3 domain. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"originate_always": schema.BoolAttribute{
-				MarkdownDescription: "Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Defaults to `false`.",
+				MarkdownDescription: "Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Unset keeps the live value.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"originate_metric": schema.Int64Attribute{
 				MarkdownDescription: "Metric value assigned to the originated default route. Use `-1` to leave unset.",
 				Optional:            true,
 				Computed:            true,
+				PlanModifiers: []planmodifier.Int64{
+					int64planmodifier.UseStateForUnknown(),
+				},
 			},
 		},
 	}

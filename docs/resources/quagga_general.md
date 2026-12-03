@@ -43,13 +43,13 @@ resource "opnsense_quagga_general" "general" {
 
 ### Optional
 
-- `enable_carp` (Boolean) Enable CARP support. When enabled, Quagga adjusts its behaviour based on the CARP master/backup state. Defaults to `false`.
-- `enable_snmp` (Boolean) Enable SNMP support via the agentx protocol. Defaults to `false`.
-- `enable_syslog` (Boolean) Send Quagga log output to syslog. Defaults to `true`.
-- `enabled` (Boolean) Enable the Quagga routing daemon. Defaults to `false`.
-- `fw_rules` (Boolean) Automatically install firewall rules to allow routing protocol traffic (BGP, OSPF, etc.). Defaults to `true`.
-- `profile` (String) Select the Quagga profile. `traditional` follows the original FRRouting defaults; `datacenter` enables a more aggressive timers and additional features suitable for datacenter deployments. Defaults to `"traditional"`.
-- `syslog_level` (String) The syslog verbosity level for Quagga log messages. Defaults to `"notifications"`.
+- `enable_carp` (Boolean) Enable CARP support. When enabled, Quagga adjusts its behaviour based on the CARP master/backup state. Unset keeps the live value.
+- `enable_snmp` (Boolean) Enable SNMP support via the agentx protocol. Unset keeps the live value.
+- `enable_syslog` (Boolean) Send Quagga log output to syslog. Unset keeps the live value.
+- `enabled` (Boolean) Enable the Quagga routing daemon. Unset keeps the live value.
+- `fw_rules` (Boolean) Automatically install firewall rules to allow routing protocol traffic (BGP, OSPF, etc.). Unset keeps the live value.
+- `profile` (String) Select the Quagga profile. `traditional` follows the original FRRouting defaults; `datacenter` enables a more aggressive timers and additional features suitable for datacenter deployments. Unset keeps the live value.
+- `syslog_level` (String) The syslog verbosity level for Quagga log messages. Unset keeps the live value.
 
 ### Read-Only
 

@@ -39,7 +39,7 @@ resource "opnsense_quagga_static" "static" {
 
 ### Optional
 
-- `enabled` (Boolean) Enable the staticd daemon. staticd is required to manage static routes via the FRRouting stack. Defaults to `false`.
+- `enabled` (Boolean) Enable the staticd daemon. staticd is required to manage static routes via the FRRouting stack. Unset keeps the live value.
 
 ### Read-Only
 

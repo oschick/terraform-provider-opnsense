@@ -60,3 +60,50 @@ func TestGeneralModelRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, model, back)
 }
+
+// assertKeepsLiveValue checks an attribute is Optional and Computed with no
+// static default and exactly one plan modifier (UseStateForUnknown), so an
+// unset attribute keeps the live value after an import.
+func assertKeepsLiveValue(t *testing.T, name string, a schema.Attribute) {
+	t.Helper()
+	assert.True(t, a.IsOptional(), name)
+	assert.True(t, a.IsComputed(), name)
+
+	var hasDefault bool
+	var modifiers int
+	switch v := a.(type) {
+	case schema.StringAttribute:
+		hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
+	case schema.BoolAttribute:
+		hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
+	case schema.Int64Attribute:
+		hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
+	case schema.SetAttribute:
+		hasDefault, modifiers = v.Default != nil, len(v.PlanModifiers)
+	default:
+		t.Fatalf("%s: unexpected attribute type %T", name, a)
+	}
+	assert.False(t, hasDefault, "%s must not have a static default", name)
+	assert.Equal(t, 1, modifiers, "%s needs UseStateForUnknown", name)
+}
+
+// Singleton settings must not plan a reset after an import: every attribute
+// except id keeps the live value when unset.
+func TestSingletonSchemasKeepLiveValues(t *testing.T) {
+	for name, s := range map[string]schema.Schema{
+		"general": generalResourceSchema(),
+		"bfd":     bfdResourceSchema(),
+		"static":  staticResourceSchema(),
+		"bgp":     bgpResourceSchema(),
+		"ospf":    ospfResourceSchema(),
+		"ospf6":   ospf6ResourceSchema(),
+		"rip":     ripResourceSchema(),
+	} {
+		for attr, a := range s.Attributes {
+			if attr == "id" {
+				continue
+			}
+			assertKeepsLiveValue(t, name+"."+attr, a)
+		}
+	}
+}

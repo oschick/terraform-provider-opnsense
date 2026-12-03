@@ -107,7 +107,10 @@ func (r *ripResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 
-	_, err = r.client.Quagga().RIPSet(ctx, resourceStruct)
+	setResult, err := r.client.Quagga().RIPSet(ctx, resourceStruct)
+	if err == nil {
+		err = checkSetResult(setResult.Result, setResult.Validations)
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to update quagga RIP settings, got error: %s", err))

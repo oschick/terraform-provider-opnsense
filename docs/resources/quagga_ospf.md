@@ -40,12 +40,12 @@ resource "opnsense_quagga_ospf" "ospf" {
 
 ### Optional
 
-- `carp_demote` (Boolean) Increase the CARP demotion counter while OSPF is not fully converged, causing CARP to prefer the peer until OSPF is ready. Defaults to `false`.
+- `carp_demote` (Boolean) Increase the CARP demotion counter while OSPF is not fully converged, causing CARP to prefer the peer until OSPF is ready. Unset keeps the live value.
 - `cost_reference` (Number) Reference bandwidth in Mbps used to calculate interface cost. Interfaces with a speed of `cost_reference` Mbps receive a cost of 1. Use `-1` to leave unset.
-- `enabled` (Boolean) Enable the OSPF routing daemon. Defaults to `false`.
-- `log_adjacency_changes` (Boolean) Log a message when an OSPF adjacency changes state. Defaults to `false`.
-- `originate` (Boolean) Originate and advertise an OSPF default route (type-5 LSA) into the OSPF domain. Defaults to `false`.
-- `originate_always` (Boolean) Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Defaults to `false`.
+- `enabled` (Boolean) Enable the OSPF routing daemon. Unset keeps the live value.
+- `log_adjacency_changes` (Boolean) Log a message when an OSPF adjacency changes state. Unset keeps the live value.
+- `originate` (Boolean) Originate and advertise an OSPF default route (type-5 LSA) into the OSPF domain. Unset keeps the live value.
+- `originate_always` (Boolean) Always originate the default route even when no default route exists in the routing table. Requires `originate` to be `true`. Unset keeps the live value.
 - `originate_metric` (Number) Metric value assigned to the originated default route. Use `-1` to leave unset.
 - `passive_interfaces` (Set of String) Set of interface names to make passive. Passive interfaces do not send or receive OSPF Hello packets but still advertise their connected networks.
 - `router_id` (String) OSPF router ID in IPv4 dotted-decimal notation (e.g. `"10.0.0.1"`). Leave empty to use the highest interface IP address.

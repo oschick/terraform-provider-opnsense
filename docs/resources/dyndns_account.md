@@ -42,7 +42,7 @@ resource "opnsense_dyndns_account" "home" {
 
 ### Required
 
-- `checkip` (String) How the current address is found: `if` (read it from `interface`) or the key of a web check service. `interface` is required for `if`.
+- `checkip` (String) How the current address is found: `if` (read it from `interface`) or the option value of a web check service, e.g. `web_ipify-ipv4` (the value the GUI option stores, not an XML element name). `interface` is required for `if`.
 - `checkip_timeout` (Number) Timeout in seconds for the address check.
 - `enabled` (Boolean) Enable this account.
 - `force_ssl` (Boolean) Force SSL for the update.
@@ -56,7 +56,7 @@ resource "opnsense_dyndns_account" "home" {
 - `dynipv6host` (String) IPv6 interface identifier (host part) appended to the interface prefix for IPv6 updates. Unset keeps the live value.
 - `hostnames` (Set of String) Hostnames to update. Unset keeps the live value.
 - `interface` (String) Interface to read the address from. Required when `checkip` is `if`. Unset keeps the live value.
-- `password` (String, Sensitive) Password or API token. Sensitive and stored in state; see the note on this resource: it can't be read back, can't be cleared from configuration, and a change made on the firewall is invisible.
+- `password` (String, Sensitive) Password or API token. Sensitive and stored in state; see the note on this resource: it can't be read back, can't be cleared from configuration, and a change made on the firewall is invisible. During adoption, verify the value before the first apply after an import: a wrong non-empty value overwrites the working live token, and the plan shows only `(sensitive value)`.
 - `protocol` (String) Update protocol for `service = "custom"`, e.g. `dyndns2`. Unset keeps the live value.
 - `resource_id` (String) Provider resource identifier, e.g. a record or zone ID, for providers that need one. Unset keeps the live value.
 - `server` (String) Update server for `service = "custom"`, or an override for the provider's default. Unset keeps the live value.

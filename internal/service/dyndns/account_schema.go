@@ -70,7 +70,7 @@ func accountResourceSchema() schema.Schema {
 			"username":    optString("Username or account identifier at the provider."),
 			"resource_id": optString("Provider resource identifier, e.g. a record or zone ID, for providers that need one."),
 			"password": schema.StringAttribute{
-				MarkdownDescription: "Password or API token. Sensitive and stored in state; see the note on this resource: it can't be read back, can't be cleared from configuration, and a change made on the firewall is invisible.",
+				MarkdownDescription: "Password or API token. Sensitive and stored in state; see the note on this resource: it can't be read back, can't be cleared from configuration, and a change made on the firewall is invisible. During adoption, verify the value before the first apply after an import: a wrong non-empty value overwrites the working live token, and the plan shows only `(sensitive value)`.",
 				Optional:            true,
 				Sensitive:           true,
 			},
@@ -89,7 +89,7 @@ func accountResourceSchema() schema.Schema {
 			},
 			"zone": optString("DNS zone, for providers that need it."),
 			"checkip": schema.StringAttribute{
-				MarkdownDescription: "How the current address is found: `if` (read it from `interface`) or the key of a web check service. `interface` is required for `if`.",
+				MarkdownDescription: "How the current address is found: `if` (read it from `interface`) or the option value of a web check service, e.g. `web_ipify-ipv4` (the value the GUI option stores, not an XML element name). `interface` is required for `if`.",
 				Required:            true,
 			},
 			"dynipv6host": optString("IPv6 interface identifier (host part) appended to the interface prefix for IPv6 updates."),
@@ -119,9 +119,9 @@ func accountResourceSchema() schema.Schema {
 }
 
 // checkipNeedsInterface reports a configuration where checkip is "if" and the
-// interface is unset. Unknown values are not judged.
+// interface is unset or empty. Unknown values are not judged.
 func checkipNeedsInterface(checkip, iface types.String) bool {
-	return !checkip.IsUnknown() && checkip.ValueString() == "if" && iface.IsNull()
+	return !checkip.IsUnknown() && checkip.ValueString() == "if" && (iface.IsNull() || (!iface.IsUnknown() && iface.ValueString() == ""))
 }
 
 // passwordToSend returns the password for an update: the planned value when it

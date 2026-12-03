@@ -14,6 +14,7 @@ import (
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -178,7 +179,9 @@ func TestPasswordToSend(t *testing.T) {
 func TestCheckipNeedsInterface(t *testing.T) {
 	s := types.StringValue
 	assert.True(t, checkipNeedsInterface(s("if"), types.StringNull()))
+	assert.True(t, checkipNeedsInterface(s("if"), s("")))
 	assert.False(t, checkipNeedsInterface(s("if"), s("wan")))
+	assert.False(t, checkipNeedsInterface(s("if"), types.StringUnknown()))
 	assert.False(t, checkipNeedsInterface(s("web_dyndns"), types.StringNull()))
 	assert.False(t, checkipNeedsInterface(types.StringUnknown(), types.StringNull()))
 }
@@ -197,8 +200,9 @@ func TestAccountValidateConfig(t *testing.T) {
 		mutate  func(*accountResourceModel)
 		wantErr bool
 	}{
-		"if without interface": {func(m *accountResourceModel) { m.Interface = types.StringNull() }, true},
-		"if with interface":    {func(m *accountResourceModel) {}, false},
+		"if without interface":    {func(m *accountResourceModel) { m.Interface = types.StringNull() }, true},
+		"if with empty interface": {func(m *accountResourceModel) { m.Interface = types.StringValue("") }, true},
+		"if with interface":       {func(m *accountResourceModel) {}, false},
 		"web check, no interface": {func(m *accountResourceModel) {
 			m.Checkip, m.Interface = types.StringValue("web_dyndns"), types.StringNull()
 		}, false},
@@ -223,6 +227,11 @@ func TestAccountImportRejectsNonUUID(t *testing.T) {
 		resp := &resource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: configFor(t, baseModel()).Raw}}
 		r.ImportState(context.Background(), resource.ImportStateRequest{ID: id}, resp)
 		assert.Equal(t, wantErr, resp.Diagnostics.HasError(), "id %q: %v", id, resp.Diagnostics)
+		if !wantErr {
+			var got types.String
+			require.False(t, resp.State.GetAttribute(context.Background(), path.Root("id"), &got).HasError())
+			assert.Equal(t, id, got.ValueString())
+		}
 	}
 }
 
@@ -242,11 +251,21 @@ func (f *fakeCore) lastPassword(t *testing.T) any {
 
 func newFakeResource(t *testing.T) (*accountResource, *fakeCore) {
 	t.Helper()
+	return newFakeResourceWith(t, http.StatusOK)
+}
+
+// newFakeResourceWith serves the account's get_item with the given status.
+func newFakeResourceWith(t *testing.T, getStatus int) (*accountResource, *fakeCore) {
+	t.Helper()
 	core := &fakeCore{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/dyndns/accounts/get_item/" + testID:
+			if getStatus != http.StatusOK {
+				w.WriteHeader(getStatus)
+				return
+			}
 			_, _ = io.WriteString(w, `{"account":{"enabled":"1","service":{"custom":{"value":"Custom","selected":1}},
 				"protocol":{"dyndns2":{"value":"dyndns2","selected":1}},"server":"192.0.2.1","username":"user","password":"",
 				"resourceId":"","hostnames":{"a.example.invalid":{"value":"a.example.invalid","selected":1}},"wildcard":"1","zone":"","checkip":{"if":{"value":"if","selected":1}},
@@ -330,4 +349,50 @@ func TestAccountCreateAndUpdateSendPasswordOnlyWhenChanged(t *testing.T) {
 	assert.Equal(t, "rotated", core.lastPassword(t))
 	require.False(t, uresp.State.Get(ctx, &after).HasError())
 	assert.Equal(t, "rotated", after.Password.ValueString())
+}
+
+func TestAccountCreateReadBackFailureKeepsSentState(t *testing.T) {
+	ctx := context.Background()
+	r, core := newFakeResourceWith(t, http.StatusInternalServerError)
+	s := accountResourceSchema()
+	p := tfsdk.Plan{Schema: s}
+	m := baseModel()
+	require.False(t, p.Set(ctx, &m).HasError())
+
+	resp := &resource.CreateResponse{State: tfsdk.State{Schema: s}}
+	r.Create(ctx, resource.CreateRequest{Plan: p}, resp)
+	assert.True(t, resp.Diagnostics.HasError(), "a failed read-back is an error")
+	assert.Equal(t, "secret", core.lastPassword(t))
+
+	var got accountResourceModel
+	require.False(t, resp.State.Get(ctx, &got).HasError(), "the created object stays tracked")
+	assert.Equal(t, testID, got.Id.ValueString())
+	assert.Equal(t, "secret", got.Password.ValueString())
+	assert.Equal(t, "d", got.Description.ValueString())
+	assert.Equal(t, int64(300), got.Ttl.ValueInt64())
+}
+
+func TestAccountReadNotFoundRemovesResource(t *testing.T) {
+	ctx := context.Background()
+	// A response that is not the account object means it is gone.
+	r := &accountResource{client: notFoundClient(t)}
+	s := accountResourceSchema()
+	state := tfsdk.State{Schema: s}
+	m := baseModel()
+	require.False(t, state.Set(ctx, &m).HasError())
+
+	resp := &resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, resp)
+	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	assert.True(t, resp.State.Raw.IsNull(), "the resource is removed from state")
+}
+
+func notFoundClient(t *testing.T) opnsense.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	t.Cleanup(srv.Close)
+	return opnsense.NewClient(api.NewClient(api.Options{Uri: srv.URL, MaxRetries: 1, Logger: log.New(io.Discard, "", 0)}))
 }

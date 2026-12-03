@@ -22,6 +22,7 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/routing"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/settings"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/syslog"
+	"github.com/browningluke/terraform-provider-opnsense/internal/service/tailscale"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/trust"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/tunables"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/unbound"
@@ -313,6 +314,7 @@ func (p *opnsenseProvider) Resources(ctx context.Context) []func() resource.Reso
 		routing.Resources(ctx),
 		settings.Resources(ctx),
 		syslog.Resources(ctx),
+		tailscale.Resources(ctx),
 		trust.Resources(ctx),
 		tunables.Resources(ctx),
 		unbound.Resources(ctx),

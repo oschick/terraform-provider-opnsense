@@ -137,10 +137,16 @@ func (r *settingsResource) write(ctx context.Context, data *settingsResourceMode
 
 // finish reports a write result: on an apply failure it still persists the
 // state with applied = false (the framework keeps state set alongside an
-// error), otherwise a failure leaves state untouched.
-func finish(ctx context.Context, state *tfsdk.State, diags *diag.Diagnostics, data *settingsResourceModel, title string, err error) {
+// error), otherwise a failure leaves state untouched. Create reports an apply
+// failure as a warning, because an error would taint the resource.
+func finish(ctx context.Context, state *tfsdk.State, diags *diag.Diagnostics, data *settingsResourceModel, title string, err error, warnOnApplyFailure bool) {
 	if err != nil {
-		diags.AddError(title, err.Error())
+		if warnOnApplyFailure && !data.Applied.ValueBool() {
+			// An error on Create would taint the resource.
+			diags.AddWarning(title+": values saved, apply failed; the next apply retries it", err.Error())
+		} else {
+			diags.AddError(title, err.Error())
+		}
 		if data.Applied.ValueBool() {
 			return
 		}
@@ -157,7 +163,7 @@ func (r *settingsResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 	err := r.write(ctx, &data, false)
-	finish(ctx, &resp.State, &resp.Diagnostics, &data, "Unable to adopt settings", err)
+	finish(ctx, &resp.State, &resp.Diagnostics, &data, "Unable to adopt settings", err, true)
 	tflog.Trace(ctx, "adopted settings resource")
 }
 
@@ -202,7 +208,7 @@ func (r *settingsResource) Update(ctx context.Context, req resource.UpdateReques
 	}
 	// applied = false means an earlier apply endpoint failed: call them again.
 	err := r.write(ctx, &data, !prior.Applied.IsNull() && !prior.Applied.ValueBool())
-	finish(ctx, &resp.State, &resp.Diagnostics, &data, "Unable to update settings", err)
+	finish(ctx, &resp.State, &resp.Diagnostics, &data, "Unable to update settings", err, false)
 }
 
 // Delete removes the resource from state only.

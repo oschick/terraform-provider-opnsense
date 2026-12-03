@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -312,4 +314,45 @@ func TestModifyPlanWarnsPerDriftedKey(t *testing.T) {
 	assert.Contains(t, detail, `"enabled"`)
 	assert.Contains(t, detail, `"1" live`)
 	assert.Contains(t, detail, `planned "0"`)
+}
+
+func TestCreateApplyFailureWarnsAndLeavesAppliedFalse(t *testing.T) {
+	ctx := context.Background()
+	tr := newFake(mdnsLive)
+	tr.postErr = map[string]error{"mdnsrepeater/service/reconfigure": errors.New("boom")}
+	r, req, _ := updateFixture(t, tr, "1", "0", true)
+
+	plan := req.Plan
+	var m settingsResourceModel
+	require.False(t, plan.Get(ctx, &m).HasError())
+	m.Applied = types.BoolUnknown()
+	m.Id = types.StringUnknown()
+	require.False(t, plan.Set(ctx, m).HasError())
+
+	resp := resource.CreateResponse{State: tfsdk.State{Schema: plan.Schema, Raw: tftypes.NewValue(plan.Schema.Type().TerraformType(ctx), nil)}}
+	r.Create(ctx, resource.CreateRequest{Plan: plan}, &resp)
+
+	assert.False(t, resp.Diagnostics.HasError(), "an error would taint the resource")
+	require.Equal(t, 1, resp.Diagnostics.WarningsCount())
+	assert.Contains(t, resp.Diagnostics.Warnings()[0].Detail(), "boom")
+	enabled, applied := appliedOf(t, resp.State)
+	assert.Equal(t, "0", enabled)
+	assert.False(t, applied)
+}
+
+func TestAlwaysTruePlansTrueForUnappliedState(t *testing.T) {
+	var resp planmodifier.BoolResponse
+	alwaysTrue{}.PlanModifyBool(context.Background(), planmodifier.BoolRequest{
+		StateValue: types.BoolValue(false),
+		PlanValue:  types.BoolValue(false),
+		Plan:       tfsdk.Plan{Raw: tftypes.NewValue(tftypes.Object{}, map[string]tftypes.Value{})},
+	}, &resp)
+	assert.Equal(t, types.BoolValue(true), resp.PlanValue)
+
+	// A destroy plan is left alone.
+	resp = planmodifier.BoolResponse{PlanValue: types.BoolNull()}
+	alwaysTrue{}.PlanModifyBool(context.Background(), planmodifier.BoolRequest{
+		Plan: tfsdk.Plan{Raw: tftypes.NewValue(tftypes.Object{}, nil)},
+	}, &resp)
+	assert.True(t, resp.PlanValue.IsNull())
 }

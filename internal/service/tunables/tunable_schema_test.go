@@ -134,6 +134,10 @@ func TestTunableValidateConfig(t *testing.T) {
 		"valid":                {func(m *tunableResourceModel) {}, false},
 		"empty value is valid": {func(m *tunableResourceModel) { m.Value = types.StringValue("") }, false},
 		"quote in value":       {func(m *tunableResourceModel) { m.Value = types.StringValue(`a"b`) }, true},
+		"line break in value":  {func(m *tunableResourceModel) { m.Value = types.StringValue("a\nb") }, true},
+		"carriage return":      {func(m *tunableResourceModel) { m.Value = types.StringValue("a\rb") }, true},
+		"literal default":      {func(m *tunableResourceModel) { m.Value = types.StringValue("default") }, true},
+		"default as substring": {func(m *tunableResourceModel) { m.Value = types.StringValue("defaults") }, false},
 		"unknown value":        {func(m *tunableResourceModel) { m.Value = types.StringUnknown() }, false},
 		"empty description":    {func(m *tunableResourceModel) { m.Description = types.StringValue("") }, true},
 		"unset description":    {func(m *tunableResourceModel) { m.Description = types.StringNull() }, false},
@@ -152,7 +156,10 @@ func TestTunableValidateConfig(t *testing.T) {
 func TestTunableEmptyTunableRejectedBySchema(t *testing.T) {
 	ctx := context.Background()
 	attr := tunableResourceSchema().Attributes["tunable"].(schema.StringAttribute)
-	for value, wantErr := range map[string]bool{"": true, "net.inet.ip.forwarding": false} {
+	for value, wantErr := range map[string]bool{
+		"": true, "net.inet.ip.forwarding": false, "kern.maxfiles%x-y_z": false,
+		"a=b": true, "a#b": true, `a"b`: true, "a b": true,
+	} {
 		var hasErr bool
 		for _, v := range attr.Validators {
 			resp := &validator.StringResponse{}
@@ -187,9 +194,11 @@ func TestTunableImportRejectsKeysAndNames(t *testing.T) {
 // fakeCore stands in for OPNsense: it serves one stored tunable and records
 // the bodies written to it.
 type fakeCore struct {
-	mu     sync.Mutex
-	writes []map[string]any
-	paths  []string
+	rows    string // body of searchItem
+	failGet bool
+	mu      sync.Mutex
+	writes  []map[string]any
+	paths   []string
 }
 
 func (f *fakeCore) last(t *testing.T) map[string]any {
@@ -203,14 +212,20 @@ const liveTunable = `{"sysctl":{"tunable":"homelab.canary","value":"1","descr":"
 
 func newFakeResource(t *testing.T, getBody string) (*tunableResource, *fakeCore) {
 	t.Helper()
-	core := &fakeCore{}
+	core := &fakeCore{rows: `{"rows":[{"uuid":"5d41402abc4b2a76b9719d911017c592","tunable":"homelab.canary"}],"rowCount":1}`}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		core.mu.Lock()
 		core.paths = append(core.paths, r.Method+" "+r.URL.Path)
 		core.mu.Unlock()
 		switch r.URL.Path {
+		case "/api/core/tunables/searchItem":
+			_, _ = io.WriteString(w, core.rows)
 		case "/api/core/tunables/getItem/" + testID:
+			if core.failGet {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			_, _ = io.WriteString(w, getBody)
 		case "/api/core/tunables/addItem", "/api/core/tunables/setItem/" + testID:
 			body, _ := io.ReadAll(r.Body)
@@ -258,19 +273,74 @@ func TestTunableCreateReadsBackLiveObject(t *testing.T) {
 	assert.Contains(t, core.paths, "POST /api/core/tunables/reconfigure")
 }
 
+func createPlan(t *testing.T) (tfsdk.Plan, schema.Schema) {
+	t.Helper()
+	s := tunableResourceSchema()
+	m := baseModel()
+	m.Id, m.Description = types.StringUnknown(), types.StringUnknown()
+	plan := tfsdk.Plan{Schema: s}
+	require.False(t, plan.Set(context.Background(), &m).HasError())
+	return plan, s
+}
+
+func TestTunableCreateRejectsExistingStoredKey(t *testing.T) {
+	ctx := context.Background()
+	r, core := newFakeResource(t, liveTunable)
+	core.rows = `{"rows":[{"uuid":"5d41402abc4b2a76b9719d911017c592","tunable":"homelab.canary"},` +
+		`{"uuid":"` + testID + `","tunable":"homelab.canary"}],"rowCount":2}`
+	plan, s := createPlan(t)
+
+	resp := &resource.CreateResponse{State: tfsdk.State{Schema: s}}
+	r.Create(ctx, resource.CreateRequest{Plan: plan}, resp)
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), testID, "the error names the UUID to import")
+	assert.Empty(t, core.writes, "nothing is created")
+}
+
+func TestTunableCreateIgnoresDefaultEntries(t *testing.T) {
+	// The fake serves only an md5-keyed default entry for the key.
+	r, core := newFakeResource(t, liveTunable)
+	plan, s := createPlan(t)
+	resp := &resource.CreateResponse{State: tfsdk.State{Schema: s}}
+	r.Create(context.Background(), resource.CreateRequest{Plan: plan}, resp)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	assert.NotEmpty(t, core.writes)
+}
+
+func TestTunableCreateReadBackFailureKeepsID(t *testing.T) {
+	ctx := context.Background()
+	r, core := newFakeResource(t, liveTunable)
+	core.failGet = true
+	plan, s := createPlan(t)
+
+	resp := &resource.CreateResponse{State: tfsdk.State{Schema: s}}
+	r.Create(ctx, resource.CreateRequest{Plan: plan}, resp)
+	assert.True(t, resp.Diagnostics.HasError(), "the failed read-back is reported")
+
+	var got tunableResourceModel
+	require.False(t, resp.State.Get(ctx, &got).HasError())
+	assert.Equal(t, testID, got.Id.ValueString(), "the created item stays tracked")
+	assert.Equal(t, "homelab.canary", got.Tunable.ValueString())
+	assert.Equal(t, "1", got.Value.ValueString(), "state falls back to what was sent")
+}
+
 func TestTunableUpdateAndDelete(t *testing.T) {
 	ctx := context.Background()
 	r, core := newFakeResource(t, liveTunable)
 	s := tunableResourceSchema()
-	m := baseModel()
+	m, planned := baseModel(), baseModel()
+	planned.Value = types.StringValue("2")
 	plan, state := tfsdk.Plan{Schema: s}, tfsdk.State{Schema: s}
-	require.False(t, plan.Set(ctx, &m).HasError())
+	require.False(t, plan.Set(ctx, &planned).HasError())
 	require.False(t, state.Set(ctx, &m).HasError())
 
 	uresp := &resource.UpdateResponse{State: state}
 	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, uresp)
 	require.False(t, uresp.Diagnostics.HasError(), "%v", uresp.Diagnostics)
-	assert.Equal(t, "1", core.last(t)["value"])
+	assert.Equal(t, "2", core.last(t)["value"], "the planned value is sent")
+	var got tunableResourceModel
+	require.False(t, uresp.State.Get(ctx, &got).HasError())
+	assert.Equal(t, "1", got.Value.ValueString(), "state takes the live read-back")
 	assert.Contains(t, core.paths, "POST /api/core/tunables/setItem/"+testID)
 
 	dresp := &resource.DeleteResponse{State: state}

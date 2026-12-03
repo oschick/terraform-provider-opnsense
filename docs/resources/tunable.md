@@ -6,7 +6,8 @@ description: |-
   System tunables (System: Settings: Tunables): sysctl OIDs and boot-time loader tunables. Import takes the UUID of a stored tunable. Built-in default entries that have no stored item are listed under the key md5(tunable) (32 hex characters), which is not a UUID and can't be imported.
   ~> When values apply. Every write runs core's tunables reconfigure, which applies each OID to the running system and rewrites the loader configuration. Boot-time (loader) tunables are only read at boot, so changing one has no live effect until the next reboot.
   ~> Delete semantics. On the reconfigure that follows a delete, a removed key returns to its built-in default if it has one. Any other removed key keeps its live value until the next reboot.
-  ~> Empty value. value = "" is allowed and means the default.
+  ~> Empty value. value = "" is allowed. It means the default only for a key that has a built-in default; for any other key core drops it: no live change and no loader.conf line.
+  ~> One item per key. Core has no uniqueness rule and the later item wins live. Creating a tunable fails when a stored item with the same name already exists; the error gives its UUID to import.
 ---
 
 # opnsense_tunable (Resource)
@@ -17,7 +18,9 @@ System tunables (`System: Settings: Tunables`): sysctl OIDs and boot-time loader
 
 ~> **Delete semantics.** On the reconfigure that follows a delete, a removed key returns to its built-in default if it has one. Any other removed key keeps its live value until the next reboot.
 
-~> **Empty value.** `value = ""` is allowed and means the default.
+~> **Empty value.** `value = ""` is allowed. It means the default only for a key that has a built-in default; for any other key core drops it: no live change and no `loader.conf` line.
+
+~> **One item per key.** Core has no uniqueness rule and the later item wins live. Creating a tunable fails when a stored item with the same name already exists; the error gives its UUID to import.
 
 ## Example Usage
 
@@ -34,8 +37,8 @@ resource "opnsense_tunable" "example" {
 
 ### Required
 
-- `tunable` (String) Name of the tunable, e.g. `net.inet.ip.forwarding`. Changing it replaces the tunable.
-- `value` (String) Value of the tunable. `""` means the default. A `"` character is rejected, because the value is written to `loader.conf` as `key="value"`.
+- `tunable` (String) Name of the tunable, e.g. `net.inet.ip.forwarding`: letters, digits and `_ . % -` only, because it is written to `loader.conf`. Changing it replaces the tunable.
+- `value` (String) Value of the tunable. `""` means the default. A `"` character or a line break is rejected, because the value is written to `loader.conf` as `key="value"`, and so is the literal `default`, which core rewrites to an empty value (use `""`). A `$` in a value may be expanded by the boot loader, so the boot-time value can differ from the live one.
 
 ### Optional
 

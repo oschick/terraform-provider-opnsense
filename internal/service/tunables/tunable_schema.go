@@ -1,6 +1,8 @@
 package tunables
 
 import (
+	"regexp"
+
 	"github.com/browningluke/opnsense-go/pkg/tunables"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -27,20 +29,23 @@ func tunableResourceSchema() schema.Schema {
 			"Boot-time (loader) tunables are only read at boot, so changing one has no live effect until the next reboot.\n\n" +
 			"~> **Delete semantics.** On the reconfigure that follows a delete, a removed key returns to its built-in default if it has one. " +
 			"Any other removed key keeps its live value until the next reboot.\n\n" +
-			"~> **Empty value.** `value = \"\"` is allowed and means the default.",
+			"~> **Empty value.** `value = \"\"` is allowed. It means the default only for a key that has a built-in default; for any other key core drops it: no live change and no `loader.conf` line.\n\n" +
+			"~> **One item per key.** Core has no uniqueness rule and the later item wins live. Creating a tunable fails when a stored item with the same name already exists; the error gives its UUID to import.",
 		Attributes: map[string]schema.Attribute{
 			"tunable": schema.StringAttribute{
-				MarkdownDescription: "Name of the tunable, e.g. `net.inet.ip.forwarding`. Changing it replaces the tunable.",
+				MarkdownDescription: "Name of the tunable, e.g. `net.inet.ip.forwarding`: letters, digits and `_ . % -` only, because it is written to `loader.conf`. Changing it replaces the tunable.",
 				Required:            true,
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.RequiresReplace(),
 				},
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
+					stringvalidator.RegexMatches(regexp.MustCompile(`^[A-Za-z0-9_.%-]+$`),
+						"must consist of letters, digits and `_ . % -`"),
 				},
 			},
 			"value": schema.StringAttribute{
-				MarkdownDescription: "Value of the tunable. `\"\"` means the default. A `\"` character is rejected, because the value is written to `loader.conf` as `key=\"value\"`.",
+				MarkdownDescription: "Value of the tunable. `\"\"` means the default. A `\"` character or a line break is rejected, because the value is written to `loader.conf` as `key=\"value\"`, and so is the literal `default`, which core rewrites to an empty value (use `\"\"`). A `$` in a value may be expanded by the boot loader, so the boot-time value can differ from the live one.",
 				Required:            true,
 			},
 			"description": schema.StringAttribute{

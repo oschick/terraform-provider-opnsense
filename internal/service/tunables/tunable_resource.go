@@ -69,6 +69,32 @@ func (r *tunableResource) readBack(ctx context.Context, id string) (*tunableReso
 	return model, nil
 }
 
+// storedID returns the UUID of a stored item for the key, or "". Default
+// entries without a stored item are keyed by md5(tunable), not a UUID, and
+// don't count.
+func (r *tunableResource) storedID(ctx context.Context, tunable string) (string, error) {
+	var result struct {
+		Rows []struct {
+			UUID    string `json:"uuid"`
+			Tunable string `json:"tunable"`
+		} `json:"rows"`
+	}
+	_, err := api.Call(r.client.Tunables().Client(), ctx, api.RPCOpts{
+		BaseEndpoint:    "/core/tunables/searchItem",
+		Method:          "GET",
+		QueryParameters: map[string]string{"rowCount": "-1", "current": "1"},
+	}, &result)
+	if err != nil {
+		return "", err
+	}
+	for _, row := range result.Rows {
+		if row.Tunable == tunable && tools.IsUUID(row.UUID) {
+			return row.UUID, nil
+		}
+	}
+	return "", nil
+}
+
 func (r *tunableResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var data *tunableResourceModel
 
@@ -79,6 +105,20 @@ func (r *tunableResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 
 	sent := convertTunableSchemaToStruct(data)
+
+	// Core has no uniqueness rule and the later item wins live, so a second
+	// item for the same key would silently fight the first.
+	existing, err := r.storedID(ctx, sent.Tunable)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error",
+			fmt.Sprintf("Unable to check for an existing tunable, got error: %s", err))
+		return
+	}
+	if existing != "" {
+		resp.Diagnostics.AddError("Tunable already exists",
+			fmt.Sprintf("A stored tunable %q already exists with UUID %s. Import it with `terraform import <address> %s` instead of creating a second item.", sent.Tunable, existing, existing))
+		return
+	}
 
 	id, err := r.client.Tunables().AddTunable(ctx, sent)
 
@@ -190,7 +230,8 @@ func (r *tunableResource) ImportState(ctx context.Context, req resource.ImportSt
 }
 
 // ValidateConfig rejects what core would store but not round-trip: a quote in
-// the value breaks the loader.conf line, and an empty description is replaced
+// the value (or a line break) breaks the loader.conf line, "default" is
+// rewritten to "" by core, and an empty description is replaced
 // by core with the sysctl description, which would drift.
 func (r *tunableResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var data tunableResourceModel
@@ -199,10 +240,18 @@ func (r *tunableResource) ValidateConfig(ctx context.Context, req resource.Valid
 		return
 	}
 
-	if !data.Value.IsUnknown() && !data.Value.IsNull() && strings.Contains(data.Value.ValueString(), `"`) {
-		resp.Diagnostics.AddAttributeError(path.Root("value"),
-			"Invalid value",
-			`"value" must not contain a double quote: it is written to loader.conf as key="value".`)
+	if !data.Value.IsUnknown() && !data.Value.IsNull() {
+		v := data.Value.ValueString()
+		if strings.ContainsAny(v, "\"\n\r") {
+			resp.Diagnostics.AddAttributeError(path.Root("value"),
+				"Invalid value",
+				`"value" must not contain a double quote or a line break: it is written to loader.conf as key="value".`)
+		}
+		if v == "default" {
+			resp.Diagnostics.AddAttributeError(path.Root("value"),
+				"Invalid value",
+				`Core turns the value "default" into an empty value, which would show as a diff. Use "" for the default.`)
+		}
 	}
 	if !data.Description.IsUnknown() && !data.Description.IsNull() && data.Description.ValueString() == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("description"),

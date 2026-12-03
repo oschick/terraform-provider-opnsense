@@ -8,8 +8,10 @@ import (
 	dschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -44,6 +46,16 @@ type bgpNeighborResourceModel struct {
 	PrefixListOut         types.String `tfsdk:"prefix_list_out"`
 	RouteMapIn            types.String `tfsdk:"route_map_in"`
 	RouteMapOut           types.String `tfsdk:"route_map_out"`
+
+	// Fields below are Optional and Computed without a static default: an
+	// unset attribute keeps the live value (see the schema comment).
+	RemoteASMode               types.String `tfsdk:"remote_as_mode"`
+	LocalAS                    types.String `tfsdk:"localas"`
+	SoftReconfigurationInbound types.Bool   `tfsdk:"soft_reconfiguration_inbound"`
+	RemovePrivateAS            types.String `tfsdk:"removeprivateas"`
+	AllowASIn                  types.String `tfsdk:"allowas_in"`
+	Capabilities               types.Set    `tfsdk:"capabilities"`
+	PeerGroup                  types.String `tfsdk:"peergroup"`
 
 	Id types.String `tfsdk:"id"`
 }
@@ -208,6 +220,71 @@ func quaggaBGPNeighborResourceSchema() schema.Schema {
 				Computed:            true,
 				Default:             stringdefault.StaticString(""),
 			},
+			// remote_as_mode .. peergroup: Optional and Computed with
+			// UseStateForUnknown and no static default. OPNsense's set call
+			// takes every field, so an unset attribute carries the value from
+			// state (filled from the live object on read, import and after
+			// each write) into the plan and is sent back unchanged instead of
+			// overwriting live values with empty ones. On create, an unset
+			// attribute is sent empty and the resource reads back the
+			// resulting values.
+			"remote_as_mode": schema.StringAttribute{
+				MarkdownDescription: "How the remote AS is given (the option key OPNsense uses for the `remote_as` field). Unset keeps the live value.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"localas": schema.StringAttribute{
+				MarkdownDescription: "Local AS number to present to this neighbor (e.g. `\"65010\"`). Unset keeps the live value.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"soft_reconfiguration_inbound": schema.BoolAttribute{
+				MarkdownDescription: "Store received routes unmodified to allow inbound policy changes without resetting the session. Unset keeps the live value.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"removeprivateas": schema.StringAttribute{
+				MarkdownDescription: "Remove private AS numbers from outbound updates (option key). Unset keeps the live value.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"allowas_in": schema.StringAttribute{
+				MarkdownDescription: "Accept routes whose AS path contains the local AS (option key). Unset keeps the live value.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"capabilities": schema.SetAttribute{
+				MarkdownDescription: "Capability options (option keys) enabled for this neighbor. Unset keeps the live value.",
+				ElementType:         types.StringType,
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.Set{
+					setplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"peergroup": schema.StringAttribute{
+				MarkdownDescription: "The peer group (option key) this neighbor belongs to. Unset keeps the live value.",
+				Optional:            true,
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"id": schema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "UUID of the neighbor.",
@@ -332,6 +409,35 @@ func bgpNeighborDataSourceSchema() dschema.Schema {
 				MarkdownDescription: "The route map ID for outbound direction.",
 				Computed:            true,
 			},
+			"remote_as_mode": dschema.StringAttribute{
+				MarkdownDescription: "How the remote AS is given.",
+				Computed:            true,
+			},
+			"localas": dschema.StringAttribute{
+				MarkdownDescription: "Local AS number presented to this neighbor.",
+				Computed:            true,
+			},
+			"soft_reconfiguration_inbound": dschema.BoolAttribute{
+				MarkdownDescription: "Store received routes unmodified to allow inbound policy changes.",
+				Computed:            true,
+			},
+			"removeprivateas": dschema.StringAttribute{
+				MarkdownDescription: "Remove private AS numbers from outbound updates.",
+				Computed:            true,
+			},
+			"allowas_in": dschema.StringAttribute{
+				MarkdownDescription: "Accept routes whose AS path contains the local AS.",
+				Computed:            true,
+			},
+			"peergroup": dschema.StringAttribute{
+				MarkdownDescription: "The peer group this neighbor belongs to.",
+				Computed:            true,
+			},
+			"capabilities": dschema.SetAttribute{
+				MarkdownDescription: "Capability options enabled for this neighbor.",
+				ElementType:         types.StringType,
+				Computed:            true,
+			},
 		},
 	}
 }
@@ -359,12 +465,30 @@ func convertBGPNeighborSchemaToStruct(d *bgpNeighborResourceModel) (*quagga.BGPN
 		DefaultRoute:          tools.BoolToString(d.DefaultRoute.ValueBool()),
 		ASOverride:            tools.BoolToString(d.ASOverride.ValueBool()),
 		DisableConnectedCheck: tools.BoolToString(d.DisableConnectedCheck.ValueBool()),
-		AttributeUnchanged:    api.SelectedMapList([]string{d.AttributeUnchanged.ValueString()}),
+		AttributeUnchanged:    attributeUnchangedToList(d.AttributeUnchanged),
 		PrefixListIn:          api.SelectedMap(d.PrefixListIn.ValueString()),
 		PrefixListOut:         api.SelectedMap(d.PrefixListOut.ValueString()),
 		RouteMapIn:            api.SelectedMap(d.RouteMapIn.ValueString()),
 		RouteMapOut:           api.SelectedMap(d.RouteMapOut.ValueString()),
+
+		RemoteASMode:               api.SelectedMap(d.RemoteASMode.ValueString()),
+		LocalAS:                    d.LocalAS.ValueString(),
+		SoftReconfigurationInbound: tools.BoolToString(d.SoftReconfigurationInbound.ValueBool()),
+		RemovePrivateAS:            api.SelectedMap(d.RemovePrivateAS.ValueString()),
+		AllowASIn:                  api.SelectedMap(d.AllowASIn.ValueString()),
+		Capabilities:               api.SelectedMapList(tools.SetToStringSlice(d.Capabilities)),
+		PeerGroup:                  api.SelectedMap(d.PeerGroup.ValueString()),
 	}, nil
+}
+
+// attributeUnchangedToList maps the single-string Terraform attribute to the
+// API list. An unset (null, unknown or empty) value yields an empty list, not
+// a list holding one empty string.
+func attributeUnchangedToList(v types.String) api.SelectedMapList {
+	if v.IsNull() || v.IsUnknown() || v.ValueString() == "" {
+		return api.SelectedMapList{}
+	}
+	return api.SelectedMapList{v.ValueString()}
 }
 
 func convertBGPNeighborStructToSchema(d *quagga.BGPNeighbor) (*bgpNeighborResourceModel, error) {
@@ -395,5 +519,13 @@ func convertBGPNeighborStructToSchema(d *quagga.BGPNeighbor) (*bgpNeighborResour
 		PrefixListOut:         types.StringValue(d.PrefixListOut.String()),
 		RouteMapIn:            types.StringValue(d.RouteMapIn.String()),
 		RouteMapOut:           types.StringValue(d.RouteMapOut.String()),
+
+		RemoteASMode:               types.StringValue(d.RemoteASMode.String()),
+		LocalAS:                    types.StringValue(d.LocalAS),
+		SoftReconfigurationInbound: types.BoolValue(tools.StringToBool(d.SoftReconfigurationInbound)),
+		RemovePrivateAS:            types.StringValue(d.RemovePrivateAS.String()),
+		AllowASIn:                  types.StringValue(d.AllowASIn.String()),
+		Capabilities:               tools.StringSliceToSet([]string(d.Capabilities)),
+		PeerGroup:                  types.StringValue(d.PeerGroup.String()),
 	}, nil
 }

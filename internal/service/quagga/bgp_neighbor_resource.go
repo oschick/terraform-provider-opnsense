@@ -8,6 +8,7 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -99,6 +100,24 @@ func (r *bgpNeighborResource) Create(ctx context.Context, req resource.CreateReq
 	// Tag new resource with ID from OPNsense
 	data.Id = types.StringValue(id)
 
+	// Unset Optional+Computed attributes are unknown in the plan; fill them
+	// from the live object.
+	data, ok := r.readBack(ctx, id, data, &resp.Diagnostics)
+	if !ok {
+		// Keep the created neighbor tracked; state may not hold unknown values.
+		data.RemoteASMode, data.LocalAS = nullIfUnknown(data.RemoteASMode), nullIfUnknown(data.LocalAS)
+		data.RemovePrivateAS, data.AllowASIn = nullIfUnknown(data.RemovePrivateAS), nullIfUnknown(data.AllowASIn)
+		data.PeerGroup = nullIfUnknown(data.PeerGroup)
+		if data.SoftReconfigurationInbound.IsUnknown() {
+			data.SoftReconfigurationInbound = types.BoolNull()
+		}
+		if data.Capabilities.IsUnknown() {
+			data.Capabilities = types.SetNull(types.StringType)
+		}
+		resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+		return
+	}
+
 	// Write logs using the tflog package
 	tflog.Trace(ctx, "created a resource")
 
@@ -172,8 +191,40 @@ func (r *bgpNeighborResource) Update(ctx context.Context, req resource.UpdateReq
 		return
 	}
 
+	// Read back so state reflects what OPNsense stored.
+	data, ok := r.readBack(ctx, data.Id.ValueString(), data, &resp.Diagnostics)
+	if !ok {
+		return
+	}
+
 	// Save updated data into Terraform state
 	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func nullIfUnknown(v types.String) types.String {
+	if v.IsUnknown() {
+		return types.StringNull()
+	}
+	return v
+}
+
+// readBack fetches the neighbor after a write and returns the model built from
+// the live object. On failure it adds an error and returns the input model.
+func (r *bgpNeighborResource) readBack(ctx context.Context, id string, data *bgpNeighborResourceModel, diags *diag.Diagnostics) (*bgpNeighborResourceModel, bool) {
+	live, err := r.client.Quagga().GetBGPNeighbor(ctx, id)
+	if err != nil {
+		diags.AddError("Client Error",
+			fmt.Sprintf("Unable to read back bgp neighbor, got error: %s", err))
+		return data, false
+	}
+	model, err := convertBGPNeighborStructToSchema(live)
+	if err != nil {
+		diags.AddError("Client Error",
+			fmt.Sprintf("Unable to read back bgp neighbor, got error: %s", err))
+		return data, false
+	}
+	model.Id = types.StringValue(id)
+	return model, true
 }
 
 func (r *bgpNeighborResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

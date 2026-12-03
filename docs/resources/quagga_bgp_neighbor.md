@@ -83,9 +83,11 @@ resource "opnsense_quagga_bgp_neighbor" "example0" {
 
 ### Optional
 
+- `allowas_in` (String) Accept routes whose AS path contains the local AS (option key). Unset keeps the live value.
 - `as_override` (Boolean) Override AS number of the originating router with the local AS number. This command is only allowed for eBGP peers. Defaults to `false`.
 - `attribute_unchanged` (String) Specify attribute to be left unchanged when sending advertisements to a peer. Read more at FRR documentation. Defaults to `""`.
 - `bfd` (Boolean) Enable BFD support for this neighbor. Defaults to `false`.
+- `capabilities` (Set of String) Capability options (option keys) enabled for this neighbor. Unset keeps the live value.
 - `connect_timer` (Number) The time in seconds how fast a neighbor tries to reconnect. Defaults to `-1`.
 - `default_route` (Boolean) Enable to send Defaultroute. Defaults to `false`.
 - `description` (String) An optional description for this neighbor. Defaults to `""`.
@@ -95,16 +97,21 @@ resource "opnsense_quagga_bgp_neighbor" "example0" {
 - `keep_alive` (Number) Enable Keepalive timer to check if the neighbor is still up. Defaults to `60`.
 - `link_local_interface` (String) Interface to use for IPv6 link-local neighbours. Must be a valid OPNsense interface in lowercase (e.g. `wan`). Please refer to the FRR documentation for more information. Defaults to `""`.
 - `local_ip` (String) The local IP connecting to the neighbor. This is only required for BGP authentication. Defaults to `""`.
+- `localas` (String) Local AS number to present to this neighbor (e.g. `"65010"`). Unset keeps the live value.
 - `md5_password` (String) The password for BGP authentication. Defaults to `""`.
 - `multi_hop` (Boolean) Enable multi-hop. Specifying ebgp-multihop allows sessions with eBGP neighbors to establish when they are multiple hops away. When the neighbor is not directly connected and this knob is not enabled, the session will not establish. Defaults to `false`.
 - `multi_protocol` (Boolean) Mark this neighbor as multiprotocol capable per RFC 2283. Defaults to `false`.
 - `next_hop_self` (Boolean) Enable the next-hop-self command. Defaults to `false`.
 - `next_hop_self_all` (Boolean) Add the parameter "all" after next-hop-self command. Defaults to `false`.
+- `peergroup` (String) The peer group (option key) this neighbor belongs to. Unset keeps the live value.
 - `prefix_list_in` (String) The prefix list ID for inbound direction. Defaults to `""`.
 - `prefix_list_out` (String) The prefix list ID for outbound direction. Defaults to `""`.
+- `remote_as_mode` (String) How the remote AS is given (the option key OPNsense uses for the `remote_as` field). Unset keeps the live value.
+- `removeprivateas` (String) Remove private AS numbers from outbound updates (option key). Unset keeps the live value.
 - `route_map_in` (String) The route map ID for inbound direction. Defaults to `""`.
 - `route_map_out` (String) The route map ID for outbound direction. Defaults to `""`.
 - `rr_client` (Boolean) Enable route reflector client. Defaults to `false`.
+- `soft_reconfiguration_inbound` (Boolean) Store received routes unmodified to allow inbound policy changes without resetting the session. Unset keeps the live value.
 - `update_source` (String) Physical name of the IPv4 interface facing the peer. Must be a valid OPNsense interface in lowercase (e.g. `wan`). Please refer to the FRR documentation for more information. Defaults to `""`.
 - `weight` (Number) Specify a default weight value for the neighbor’s routes. Defaults to `-1`.
 

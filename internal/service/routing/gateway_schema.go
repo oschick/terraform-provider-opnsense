@@ -83,6 +83,13 @@ func gatewayResourceSchema() schema.Schema {
 		MarkdownDescription: "Routing gateways. Only stored gateways are managed: the built-in `Null4`/`Null6`, virtual and dynamic interface gateways have no UUID and can't be imported. " +
 			"Import takes the UUID of a stored gateway (the `uuid` of `searchGateway` entries; an entry whose `uuid` equals its name is not stored). " +
 			"A gateway can't be renamed in place (core refuses), so changing `name` replaces it, and a gateway that an interface, gateway group or static route uses can't be deleted.\n\n" +
+			"~> **Replace re-creates from configuration only.** Changing `name` replaces the gateway, and a create starts from the configuration, not from the live object. " +
+			"\"Unset keeps the live value\" applies only to in-place updates; after a replace every unset optional attribute falls back to `false`, empty, or core's probe default. " +
+			"Set every behaviour-relevant attribute explicitly, which is why `disabled`, `defaultgw`, `fargw` and `monitor_disable` are required.\n\n" +
+			"~> **Firewall rules are not protected.** Core blocks deleting a gateway only while an interface, a gateway group or a static route uses it. " +
+			"Firewall rules that route through the gateway are not checked, so a destroy or a rename (which is a destroy and create) leaves them pointing at a missing gateway. " +
+			"Use `lifecycle { prevent_destroy = true }` on adopted production gateways.\n\n" +
+			"~> **Interface options.** A stored `interface` that is no longer an option (a disabled or removed interface) reads back empty, which gives a diff that can't be applied; fix the interface first.\n\n" +
 			"~> **Interface assignment.** `interface` takes the logical identifier, e.g. `wan` or `opt3`. To look it up by description, " +
 			"filter the `opnsense_interfaces_overview_all` data source: " +
 			"`one([for i in data.opnsense_interfaces_overview_all.all.interfaces : i.identifier if i.description == \"IOT\"])`. " +
@@ -98,7 +105,10 @@ func gatewayResourceSchema() schema.Schema {
 				},
 			},
 			"description": optString("Description for your reference."),
-			"disabled":    optBool("Disable this gateway."),
+			"disabled": schema.BoolAttribute{
+				MarkdownDescription: "Disable this gateway.",
+				Required:            true,
+			},
 			"interface": schema.StringAttribute{
 				MarkdownDescription: "Logical identifier of the interface, e.g. `wan` or `opt3`. See the note on interface assignment.",
 				Required:            true,
@@ -107,10 +117,19 @@ func gatewayResourceSchema() schema.Schema {
 				MarkdownDescription: "IP protocol: `inet` (IPv4) or `inet6` (IPv6).",
 				Required:            true,
 			},
-			"gateway":                     optString("Gateway IP address. An empty value makes the gateway dynamic (taken from the interface)."),
-			"defaultgw":                   optBool("Mark as the upstream (default) gateway."),
-			"fargw":                       optBool("Allow a gateway address outside the interface subnet."),
-			"monitor_disable":             optBool("Disable gateway monitoring. Core's own default is `true`."),
+			"gateway": optString("Gateway IP address. An empty value makes the gateway dynamic (taken from the interface)."),
+			"defaultgw": schema.BoolAttribute{
+				MarkdownDescription: "Mark as the upstream (default) gateway.",
+				Required:            true,
+			},
+			"fargw": schema.BoolAttribute{
+				MarkdownDescription: "Allow a gateway address outside the interface subnet.",
+				Required:            true,
+			},
+			"monitor_disable": schema.BoolAttribute{
+				MarkdownDescription: "Disable gateway monitoring. Core's own default is `true`.",
+				Required:            true,
+			},
 			"monitor_noroute":             optBool("Do not add a host route for the monitor address."),
 			"monitor_killstates":          optBool("Kill states when the gateway goes down."),
 			"monitor_killstates_priority": optBool("Kill states of lower-priority gateways when this one comes back."),
@@ -144,16 +163,45 @@ func gatewayResourceSchema() schema.Schema {
 	}
 }
 
-// timePeriodTooShort reports a configuration where all three values are known
-// and time_period is below 2*(interval+loss_interval). Core applies its
-// defaults when a value is unset, so unset values are not judged.
-func timePeriodTooShort(timePeriod, interval, lossInterval types.Int64) bool {
-	for _, v := range []types.Int64{timePeriod, interval, lossInterval} {
-		if v.IsNull() || v.IsUnknown() {
-			return false
-		}
+// Core's probe defaults (GatewayField.php getDpingerDefaults); core applies
+// them when a value is unset.
+const (
+	defInterval     = 1
+	defLossInterval = 4
+	defTimePeriod   = 60
+	defLatencyLow   = 200
+	defLatencyHigh  = 500
+	defLossLow      = 10
+	defLossHigh     = 20
+)
+
+// orDefault returns the value, or core's default when it is null. The bool is
+// false for an unknown value, which is not judged.
+func orDefault(v types.Int64, def int64) (int64, bool) {
+	if v.IsUnknown() {
+		return 0, false
 	}
-	return timePeriod.ValueInt64() < 2*(interval.ValueInt64()+lossInterval.ValueInt64())
+	if v.IsNull() {
+		return def, true
+	}
+	return v.ValueInt64(), true
+}
+
+// timePeriodTooShort reports time_period < 2*(interval+loss_interval) with
+// core's defaults filled in for unset values. Unknown values are not judged.
+func timePeriodTooShort(timePeriod, interval, lossInterval types.Int64) bool {
+	tp, ok1 := orDefault(timePeriod, defTimePeriod)
+	iv, ok2 := orDefault(interval, defInterval)
+	li, ok3 := orDefault(lossInterval, defLossInterval)
+	return ok1 && ok2 && ok3 && tp < 2*(iv+li)
+}
+
+// lowAboveHigh reports low > high with core's defaults filled in. Unknown
+// values are not judged.
+func lowAboveHigh(low, high types.Int64, defLow, defHigh int64) bool {
+	l, ok1 := orDefault(low, defLow)
+	h, ok2 := orDefault(high, defHigh)
+	return ok1 && ok2 && l > h
 }
 
 // optInt64ToString sends an unset (null or unknown) value as empty, which core

@@ -85,7 +85,7 @@ func TestInterfaceGroupSchemaRequiredAndOptional(t *testing.T) {
 	assert.True(t, resp.Diagnostics.HasError(), "an empty members set is rejected")
 }
 
-func TestInterfaceGroupNameRequiresReplace(t *testing.T) {
+func TestInterfaceGroupNameRenamesInPlace(t *testing.T) {
 	ctx := context.Background()
 	s := interfaceGroupResourceSchema()
 	state, plan := tfsdk.State{Schema: s}, tfsdk.Plan{Schema: s}
@@ -105,7 +105,7 @@ func TestInterfaceGroupNameRequiresReplace(t *testing.T) {
 		return resp.RequiresReplace
 	}
 	name := s.Attributes["name"].(schema.StringAttribute)
-	assert.True(t, replaced("name", name.PlanModifiers, renamed.Name, old.Name))
+	assert.False(t, replaced("name", name.PlanModifiers, renamed.Name, old.Name), "core renames a group in place")
 	desc := s.Attributes["description"].(schema.StringAttribute)
 	assert.False(t, replaced("description", desc.PlanModifiers, types.StringValue("x"), old.Description))
 }

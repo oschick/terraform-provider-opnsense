@@ -4,6 +4,9 @@ page_title: "opnsense_routing_gateway Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
   Routing gateways. Only stored gateways are managed: the built-in Null4/Null6, virtual and dynamic interface gateways have no UUID and can't be imported. Import takes the UUID of a stored gateway (the uuid of searchGateway entries; an entry whose uuid equals its name is not stored). A gateway can't be renamed in place (core refuses), so changing name replaces it, and a gateway that an interface, gateway group or static route uses can't be deleted.
+  ~> Replace re-creates from configuration only. Changing name replaces the gateway, and a create starts from the configuration, not from the live object. "Unset keeps the live value" applies only to in-place updates; after a replace every unset optional attribute falls back to false, empty, or core's probe default. Set every behaviour-relevant attribute explicitly, which is why disabled, defaultgw, fargw and monitor_disable are required.
+  ~> Firewall rules are not protected. Core blocks deleting a gateway only while an interface, a gateway group or a static route uses it. Firewall rules that route through the gateway are not checked, so a destroy or a rename (which is a destroy and create) leaves them pointing at a missing gateway. Use lifecycle { prevent_destroy = true } on adopted production gateways.
+  ~> Interface options. A stored interface that is no longer an option (a disabled or removed interface) reads back empty, which gives a diff that can't be applied; fix the interface first.
   ~> Interface assignment. interface takes the logical identifier, e.g. wan or opt3. To look it up by description, filter the opnsense_interfaces_overview_all data source: one([for i in data.opnsense_interfaces_overview_all.all.interfaces : i.identifier if i.description == "IOT"]). Core accepts only enabled, non-virtual interfaces, and refuses a dynamic gateway (empty gateway) on an interface with a static address of the same IP protocol.
   Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 ---
@@ -11,6 +14,12 @@ description: |-
 # opnsense_routing_gateway (Resource)
 
 Routing gateways. Only stored gateways are managed: the built-in `Null4`/`Null6`, virtual and dynamic interface gateways have no UUID and can't be imported. Import takes the UUID of a stored gateway (the `uuid` of `searchGateway` entries; an entry whose `uuid` equals its name is not stored). A gateway can't be renamed in place (core refuses), so changing `name` replaces it, and a gateway that an interface, gateway group or static route uses can't be deleted.
+
+~> **Replace re-creates from configuration only.** Changing `name` replaces the gateway, and a create starts from the configuration, not from the live object. "Unset keeps the live value" applies only to in-place updates; after a replace every unset optional attribute falls back to `false`, empty, or core's probe default. Set every behaviour-relevant attribute explicitly, which is why `disabled`, `defaultgw`, `fargw` and `monitor_disable` are required.
+
+~> **Firewall rules are not protected.** Core blocks deleting a gateway only while an interface, a gateway group or a static route uses it. Firewall rules that route through the gateway are not checked, so a destroy or a rename (which is a destroy and create) leaves them pointing at a missing gateway. Use `lifecycle { prevent_destroy = true }` on adopted production gateways.
+
+~> **Interface options.** A stored `interface` that is no longer an option (a disabled or removed interface) reads back empty, which gives a diff that can't be applied; fix the interface first.
 
 ~> **Interface assignment.** `interface` takes the logical identifier, e.g. `wan` or `opt3`. To look it up by description, filter the `opnsense_interfaces_overview_all` data source: `one([for i in data.opnsense_interfaces_overview_all.all.interfaces : i.identifier if i.description == "IOT"])`. Core accepts only enabled, non-virtual interfaces, and refuses a dynamic gateway (empty `gateway`) on an interface with a static address of the same IP protocol.
 
@@ -34,6 +43,9 @@ resource "opnsense_routing_gateway" "wan2" {
   priority   = 255
   weight     = 1
 
+  disabled        = false
+  defaultgw       = false
+  fargw           = false
   monitor_disable = false
   monitor         = "198.51.100.1"
   description     = "Second uplink"
@@ -45,8 +57,12 @@ resource "opnsense_routing_gateway" "wan2" {
 
 ### Required
 
+- `defaultgw` (Boolean) Mark as the upstream (default) gateway.
+- `disabled` (Boolean) Disable this gateway.
+- `fargw` (Boolean) Allow a gateway address outside the interface subnet.
 - `interface` (String) Logical identifier of the interface, e.g. `wan` or `opt3`. See the note on interface assignment.
 - `ipprotocol` (String) IP protocol: `inet` (IPv4) or `inet6` (IPv6).
+- `monitor_disable` (Boolean) Disable gateway monitoring. Core's own default is `true`.
 - `name` (String) Gateway name: 1 to 32 characters of `a-zA-Z0-9_-`. Changing it replaces the gateway.
 - `priority` (Number) Priority, 0 to 255; lower wins. Core's default is 255.
 - `weight` (Number) Weight in a gateway group, 1 to 10. Core's default is 1.
@@ -54,10 +70,7 @@ resource "opnsense_routing_gateway" "wan2" {
 ### Optional
 
 - `data_length` (Number) Payload size of the probe in bytes; minimum 0. Unset keeps the live value; a new gateway leaves it empty and core applies its probe default.
-- `defaultgw` (Boolean) Mark as the upstream (default) gateway. Unset keeps the live value; a new gateway gets `false`.
 - `description` (String) Description for your reference. Unset keeps the live value.
-- `disabled` (Boolean) Disable this gateway. Unset keeps the live value; a new gateway gets `false`.
-- `fargw` (Boolean) Allow a gateway address outside the interface subnet. Unset keeps the live value; a new gateway gets `false`.
 - `force_down` (Boolean) Treat the gateway as down. Unset keeps the live value; a new gateway gets `false`.
 - `gateway` (String) Gateway IP address. An empty value makes the gateway dynamic (taken from the interface). Unset keeps the live value.
 - `interval` (Number) Probe interval in seconds; minimum 1. Unset keeps the live value; a new gateway leaves it empty and core applies its probe default.
@@ -67,7 +80,6 @@ resource "opnsense_routing_gateway" "wan2" {
 - `losshigh` (Number) Packet loss in percent above which the gateway is considered down; 1 to 100. Unset keeps the live value; a new gateway leaves it empty and core applies its probe default.
 - `losslow` (Number) Packet loss in percent above which the gateway is flagged as degraded; 1 to 99. Unset keeps the live value; a new gateway leaves it empty and core applies its probe default.
 - `monitor` (String) Monitor IP address; empty monitors the gateway address. Unset keeps the live value.
-- `monitor_disable` (Boolean) Disable gateway monitoring. Core's own default is `true`. Unset keeps the live value; a new gateway gets `false`.
 - `monitor_killstates` (Boolean) Kill states when the gateway goes down. Unset keeps the live value; a new gateway gets `false`.
 - `monitor_killstates_priority` (Boolean) Kill states of lower-priority gateways when this one comes back. Unset keeps the live value; a new gateway gets `false`.
 - `monitor_noroute` (Boolean) Do not add a host route for the monitor address. Unset keeps the live value; a new gateway gets `false`.

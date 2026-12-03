@@ -187,8 +187,9 @@ func (r *gatewayResource) ImportState(ctx context.Context, req resource.ImportSt
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-// ValidateConfig rejects a time period shorter than twice the probe and loss
-// intervals; core refuses it.
+// ValidateConfig mirrors core's probe checks, with core's defaults for unset
+// values: time_period at least twice interval plus loss_interval, and the low
+// latency and loss thresholds not above the high ones.
 func (r *gatewayResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var data gatewayResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
@@ -199,6 +200,16 @@ func (r *gatewayResource) ValidateConfig(ctx context.Context, req resource.Valid
 	if timePeriodTooShort(data.TimePeriod, data.Interval, data.LossInterval) {
 		resp.Diagnostics.AddAttributeError(path.Root("time_period"),
 			"Time period too short",
-			`"time_period" must be at least 2 times the sum of "interval" and "loss_interval".`)
+			`"time_period" must be at least 2 times the sum of "interval" and "loss_interval" (core's defaults: 60, 1 and 4).`)
+	}
+	if lowAboveHigh(data.LatencyLow, data.LatencyHigh, defLatencyLow, defLatencyHigh) {
+		resp.Diagnostics.AddAttributeError(path.Root("latencylow"),
+			"Latency thresholds inverted",
+			`"latencylow" must not be above "latencyhigh" (core's defaults: 200 and 500).`)
+	}
+	if lowAboveHigh(data.LossLow, data.LossHigh, defLossLow, defLossHigh) {
+		resp.Diagnostics.AddAttributeError(path.Root("losslow"),
+			"Loss thresholds inverted",
+			`"losslow" must not be above "losshigh" (core's defaults: 10 and 20).`)
 	}
 }

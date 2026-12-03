@@ -3,14 +3,17 @@
 page_title: "opnsense_firewall_interface_group Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
-  Firewall interface groups. Only user-defined groups are managed: the built-ins openvpn, enc0 and wireguard have no UUID and can't be imported. Core rewrites the rules that use a group when it is renamed, so changing name replaces the group instead; a group that a rule uses can't be deleted.
+  Firewall interface groups. Only user-defined groups are managed: the built-ins openvpn, enc0 and wireguard have no UUID and can't be imported. Core renames a group in place and rewrites the rules that use it, so a rename is an in-place update. Rules managed here must switch to the new name in the same change. A group that a rule uses can't be deleted, which also rules out a replace.
+  ~> Interface options. A stored member that is no longer an option (a disabled or removed interface) reads back missing, which gives a diff that can't be applied; fix the member first.
   ~> Interface assignment. members takes logical interface identifiers, e.g. wan or opt3. To look them up by description, filter the opnsense_interfaces_overview_all data source: [for i in data.opnsense_interfaces_overview_all.all.interfaces : i.identifier if contains(["IOT", "GUEST"], i.description)].
   Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 ---
 
 # opnsense_firewall_interface_group (Resource)
 
-Firewall interface groups. Only user-defined groups are managed: the built-ins `openvpn`, `enc0` and `wireguard` have no UUID and can't be imported. Core rewrites the rules that use a group when it is renamed, so changing `name` replaces the group instead; a group that a rule uses can't be deleted.
+Firewall interface groups. Only user-defined groups are managed: the built-ins `openvpn`, `enc0` and `wireguard` have no UUID and can't be imported. Core renames a group in place and rewrites the rules that use it, so a rename is an in-place update. Rules managed here must switch to the new name in the same change. A group that a rule uses can't be deleted, which also rules out a replace.
+
+~> **Interface options.** A stored member that is no longer an option (a disabled or removed interface) reads back missing, which gives a diff that can't be applied; fix the member first.
 
 ~> **Interface assignment.** `members` takes logical interface identifiers, e.g. `wan` or `opt3`. To look them up by description, filter the `opnsense_interfaces_overview_all` data source: `[for i in data.opnsense_interfaces_overview_all.all.interfaces : i.identifier if contains(["IOT", "GUEST"], i.description)]`.
 
@@ -39,12 +42,12 @@ resource "opnsense_firewall_interface_group" "iot" {
 ### Required
 
 - `members` (Set of String) Logical identifiers of the member interfaces. At least one. See the note on interface assignment.
-- `name` (String) Group name: letters, digits and underscores, at most 15 characters, not starting or ending with a digit, and not the name of an existing interface (core checks that last rule). Changing it replaces the group.
+- `name` (String) Group name: letters, digits and underscores, at most 15 characters, not starting or ending with a digit, and not the name of an existing interface (core checks that last rule). Changing it renames the group in place.
 
 ### Optional
 
 - `description` (String) Description for your reference. Unset keeps the live value.
-- `nogroup` (Boolean) Do not apply the group's rules to the member interfaces' own group tab (`nogroup`). Unset keeps the live value; a new group gets `false`.
+- `nogroup` (Boolean) Do not show the group in the interface menus (core's "(no) GUI groups" option). Unset keeps the live value; a new group gets `false`.
 - `sequence` (Number) Sort order, 0 to 9999. Unset keeps the live value; a new group gets `0`, which is core's default.
 
 ### Read-Only

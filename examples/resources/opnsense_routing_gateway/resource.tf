@@ -13,6 +13,9 @@ resource "opnsense_routing_gateway" "wan2" {
   priority   = 255
   weight     = 1
 
+  disabled        = false
+  defaultgw       = false
+  fargw           = false
   monitor_disable = false
   monitor         = "198.51.100.1"
   description     = "Second uplink"

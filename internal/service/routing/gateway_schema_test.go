@@ -88,7 +88,10 @@ func TestGatewaySchema(t *testing.T) {
 
 func TestGatewaySchemaRequiredAndOptional(t *testing.T) {
 	attrs := gatewayResourceSchema().Attributes
-	required := map[string]bool{"name": true, "interface": true, "ipprotocol": true, "priority": true, "weight": true}
+	// disabled, defaultgw, fargw and monitor_disable are required because a
+	// replace creates from configuration only.
+	required := map[string]bool{"name": true, "interface": true, "ipprotocol": true, "priority": true, "weight": true,
+		"disabled": true, "defaultgw": true, "fargw": true, "monitor_disable": true}
 	for name, a := range attrs {
 		switch {
 		case name == "id":
@@ -203,9 +206,13 @@ func TestTimePeriodTooShort(t *testing.T) {
 		{"exactly twice the sum", i(10), i(2), i(3), false},
 		{"one below", i(9), i(2), i(3), true},
 		{"core defaults 60,1,4", i(60), i(1), i(4), false},
-		{"time_period unset", null, i(2), i(3), false},
-		{"interval unset", i(1), null, i(3), false},
-		{"loss_interval unset", i(1), i(2), null, false},
+		{"time_period unset uses 60", null, i(2), i(3), false},
+		{"time_period unset, interval too large", null, i(21), i(10), true},
+		{"interval unset uses 1", i(9), null, i(4), true},
+		{"interval unset uses 1, enough", i(10), null, i(4), false},
+		{"loss_interval unset uses 4", i(9), i(1), null, true},
+		{"loss_interval unset uses 4, enough", i(10), i(1), null, false},
+		{"all unset", null, null, null, false},
 		{"time_period unknown", unknown, i(2), i(3), false},
 		{"interval unknown", i(1), unknown, i(3), false},
 	}
@@ -214,6 +221,32 @@ func TestTimePeriodTooShort(t *testing.T) {
 			assert.Equal(t, tt.want, timePeriodTooShort(tt.timePeriod, tt.interval, tt.ll))
 		})
 	}
+}
+
+func TestLowAboveHigh(t *testing.T) {
+	i := types.Int64Value
+	null, unknown := types.Int64Null(), types.Int64Unknown()
+	tests := []struct {
+		name      string
+		low, high types.Int64
+		want      bool
+	}{
+		{"equal", i(300), i(300), false},
+		{"low above high", i(301), i(300), true},
+		{"low unset uses 200, high below", null, i(150), true},
+		{"low unset uses 200, high above", null, i(250), false},
+		{"high unset uses 500, low above", i(600), null, true},
+		{"both unset", null, null, false},
+		{"low unknown", unknown, i(1), false},
+		{"high unknown", i(600), unknown, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, lowAboveHigh(tt.low, tt.high, defLatencyLow, defLatencyHigh))
+		})
+	}
+	assert.True(t, lowAboveHigh(i(11), null, defLossLow, defLossHigh) == false)
+	assert.True(t, lowAboveHigh(i(21), null, defLossLow, defLossHigh))
 }
 
 func configFor(t *testing.T, m gatewayResourceModel) tfsdk.Config {
@@ -234,6 +267,14 @@ func TestGatewayValidateConfig(t *testing.T) {
 		"time_period too short":    {func(m *gatewayResourceModel) { m.TimePeriod = types.Int64Value(13) }, true},
 		"time_period at the limit": {func(m *gatewayResourceModel) { m.TimePeriod = types.Int64Value(14) }, false},
 		"unset values":             {func(m *gatewayResourceModel) { *m = unsetOptionals(*m) }, false},
+		"unset interval, short period": {func(m *gatewayResourceModel) {
+			*m = unsetOptionals(*m)
+			m.TimePeriod = types.Int64Value(9)
+		}, true},
+		"latency inverted": {func(m *gatewayResourceModel) {
+			m.LatencyLow, m.LatencyHigh = types.Int64Value(400), types.Int64Value(300)
+		}, true},
+		"loss inverted": {func(m *gatewayResourceModel) { m.LossLow, m.LossHigh = types.Int64Value(50), types.Int64Value(40) }, true},
 		"unknown interval": {func(m *gatewayResourceModel) {
 			m.TimePeriod, m.Interval = types.Int64Value(1), types.Int64Unknown()
 		}, false},
@@ -245,7 +286,7 @@ func TestGatewayValidateConfig(t *testing.T) {
 			r.ValidateConfig(context.Background(), resource.ValidateConfigRequest{Config: configFor(t, m)}, resp)
 			assert.Equal(t, tt.wantErr, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 			if tt.wantErr {
-				assert.Contains(t, resp.Diagnostics.Errors()[0].Summary(), "Time period too short")
+				assert.NotEmpty(t, resp.Diagnostics.Errors()[0].Summary())
 			}
 		})
 	}

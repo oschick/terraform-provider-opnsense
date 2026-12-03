@@ -30,7 +30,8 @@ type interfaceGroupResourceModel struct {
 func interfaceGroupResourceSchema() schema.Schema {
 	return schema.Schema{
 		MarkdownDescription: "Firewall interface groups. Only user-defined groups are managed: the built-ins `openvpn`, `enc0` and `wireguard` have no UUID and can't be imported. " +
-			"Core rewrites the rules that use a group when it is renamed, so changing `name` replaces the group instead; a group that a rule uses can't be deleted.\n\n" +
+			"Core renames a group in place and rewrites the rules that use it, so a rename is an in-place update. Rules managed here must switch to the new name in the same change. A group that a rule uses can't be deleted, which also rules out a replace.\n\n" +
+			"~> **Interface options.** A stored member that is no longer an option (a disabled or removed interface) reads back missing, which gives a diff that can't be applied; fix the member first.\n\n" +
 			"~> **Interface assignment.** `members` takes logical interface identifiers, e.g. `wan` or `opt3`. To look them up by description, " +
 			"filter the `opnsense_interfaces_overview_all` data source: " +
 			"`[for i in data.opnsense_interfaces_overview_all.all.interfaces : i.identifier if contains([\"IOT\", \"GUEST\"], i.description)]`.\n\n" +
@@ -38,11 +39,8 @@ func interfaceGroupResourceSchema() schema.Schema {
 
 		Attributes: map[string]schema.Attribute{
 			"name": schema.StringAttribute{
-				MarkdownDescription: "Group name: letters, digits and underscores, at most 15 characters, not starting or ending with a digit, and not the name of an existing interface (core checks that last rule). Changing it replaces the group.",
+				MarkdownDescription: "Group name: letters, digits and underscores, at most 15 characters, not starting or ending with a digit, and not the name of an existing interface (core checks that last rule). Changing it renames the group in place.",
 				Required:            true,
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
 			},
 			"members": schema.SetAttribute{
 				ElementType:         types.StringType,
@@ -53,7 +51,7 @@ func interfaceGroupResourceSchema() schema.Schema {
 				},
 			},
 			"nogroup": schema.BoolAttribute{
-				MarkdownDescription: "Do not apply the group's rules to the member interfaces' own group tab (`nogroup`). Unset keeps the live value; a new group gets `false`.",
+				MarkdownDescription: "Do not show the group in the interface menus (core's \"(no) GUI groups\" option). Unset keeps the live value; a new group gets `false`.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers: []planmodifier.Bool{

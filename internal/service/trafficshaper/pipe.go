@@ -9,8 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -102,10 +101,10 @@ func pipeResourceSchema() schema.Schema {
 			"mask":             optionDefault("Dynamic pipe mask: one pipe per source or destination address.", "none", maskValues...), // line 41
 			"buckets":          optInt("Size of the hash table for dynamic pipes, 1 to 65535."),
 			"scheduler": schema.StringAttribute{
-				MarkdownDescription: "Scheduler. One of `fifo`, `rr` (Deficit Round Robin), `qfq`, `fq_codel`, `fq_pie`; `\"\"` is Weighted Fair Queueing. Unset keeps the live value.",
+				MarkdownDescription: "Scheduler. One of `fifo`, `rr` (Deficit Round Robin), `qfq`, `fq_codel`, `fq_pie`; `\"\"` is Weighted Fair Queueing.",
 				Optional:            true,
 				Computed:            true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+				Default:             stringdefault.StaticString(""), // no <Default> in core: Weighted Fair Queueing
 				Validators:          []validator.String{stringvalidator.OneOf(schedulerValues...)},
 			},
 			"codel_enable":     boolDefault("Enable CoDel. Cannot be combined with `pie_enable`.", false), // line 66

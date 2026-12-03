@@ -47,20 +47,20 @@ resource "opnsense_trafficshaper_pipe" "wan_down" {
 ### Optional
 
 - `bandwidth_metric` (String) Unit of `bandwidth`. One of `bit`, `Kbit`, `Mbit`, `Gbit`. Core's default is `Kbit`.
-- `buckets` (Number) Size of the hash table for dynamic pipes, 1 to 65535. Unset keeps the live value.
+- `buckets` (Number) Size of the hash table for dynamic pipes, 1 to 65535.
 - `codel_ecn_enable` (Boolean) Enable ECN for CoDel. Core's default is `false`.
 - `codel_enable` (Boolean) Enable CoDel. Cannot be combined with `pie_enable`. Core's default is `false`.
-- `codel_interval` (Number) CoDel interval in ms, 1 to 10000. Unset keeps the live value.
-- `codel_target` (Number) CoDel target delay in ms, 1 to 10000. Unset keeps the live value.
-- `delay` (Number) Delay in ms, 1 to 3000. Unset keeps the live value.
+- `codel_interval` (Number) CoDel interval in ms, 1 to 10000.
+- `codel_target` (Number) CoDel target delay in ms, 1 to 10000.
+- `delay` (Number) Delay in ms, 1 to 3000.
 - `enabled` (Boolean) Whether the pipe is enabled. Core's default is `true`.
-- `fqcodel_flows` (Number) FlowQueue-CoDel flows, 1 to 65535. Unset keeps the live value.
-- `fqcodel_limit` (Number) FlowQueue-CoDel limit, 1 to 65535. Unset keeps the live value.
-- `fqcodel_quantum` (Number) FlowQueue-CoDel quantum, 1 to 65535. Unset keeps the live value.
+- `fqcodel_flows` (Number) FlowQueue-CoDel flows, 1 to 65535.
+- `fqcodel_limit` (Number) FlowQueue-CoDel limit, 1 to 65535.
+- `fqcodel_quantum` (Number) FlowQueue-CoDel quantum, 1 to 65535.
 - `mask` (String) Dynamic pipe mask: one pipe per source or destination address. One of `none`, `src-ip`, `dst-ip`, `src-ip6`, `dst-ip6`. Core's default is `none`.
 - `pie_enable` (Boolean) Enable PIE. Cannot be combined with `codel_enable`. Core's default is `false`.
-- `queue` (Number) Queue size in slots, 2 to 100. Unset keeps the live value.
-- `scheduler` (String) Scheduler. One of `fifo`, `rr` (Deficit Round Robin), `qfq`, `fq_codel`, `fq_pie`; `""` is Weighted Fair Queueing. Unset keeps the live value.
+- `queue` (Number) Queue size in slots, 2 to 100.
+- `scheduler` (String) Scheduler. One of `fifo`, `rr` (Deficit Round Robin), `qfq`, `fq_codel`, `fq_pie`; `""` is Weighted Fair Queueing.
 
 ### Read-Only
 

@@ -45,11 +45,11 @@ resource "opnsense_trafficshaper_queue" "voice" {
 
 ### Optional
 
-- `buckets` (Number) Size of the hash table for dynamic queues, 1 to 65535. Unset keeps the live value.
+- `buckets` (Number) Size of the hash table for dynamic queues, 1 to 65535.
 - `codel_ecn_enable` (Boolean) Enable ECN for CoDel. Core's default is `false`.
 - `codel_enable` (Boolean) Enable CoDel. Cannot be combined with `pie_enable`. Core's default is `false`.
-- `codel_interval` (Number) CoDel interval in ms, 1 to 10000. Unset keeps the live value.
-- `codel_target` (Number) CoDel target delay in ms, 1 to 10000. Unset keeps the live value.
+- `codel_interval` (Number) CoDel interval in ms, 1 to 10000.
+- `codel_target` (Number) CoDel target delay in ms, 1 to 10000.
 - `enabled` (Boolean) Whether the queue is enabled. Core's default is `true`.
 - `mask` (String) Dynamic queue mask: one queue per source or destination address. One of `none`, `src-ip`, `dst-ip`, `src-ip6`, `dst-ip6`. Core's default is `none`.
 - `pie_enable` (Boolean) Enable PIE. Cannot be combined with `codel_enable`. Core's default is `false`.

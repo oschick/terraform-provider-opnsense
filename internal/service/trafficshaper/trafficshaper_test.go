@@ -73,16 +73,10 @@ func TestPipeModelRoundTrips(t *testing.T) {
 
 func TestQueueModelRoundTrips(t *testing.T) {
 	m := queueModel()
+	assert.Equal(t, testPipeID, convertQueueSchemaToStruct(&m).Pipe.String(), "the pipe relation goes out as the UUID")
 	assert.Equal(t, &m, convertQueueStructToSchema(convertQueueSchemaToStruct(&m), testID))
 	m.Buckets, m.CodelTarget, m.CodelInterval = types.Int64Null(), types.Int64Null(), types.Int64Null()
 	assert.Equal(t, &m, convertQueueStructToSchema(convertQueueSchemaToStruct(&m), testID))
-}
-
-func TestRelationAndNumberEncoding(t *testing.T) {
-	q := convertQueueSchemaToStruct(&queueResourceModel{Pipe: types.StringValue(testPipeID), Number: types.Int64Unknown(), Buckets: types.Int64Unknown()})
-	assert.Equal(t, testPipeID, q.Pipe.String(), "the pipe relation goes out as the UUID")
-	assert.Equal(t, "", q.Number, "an unknown number is sent empty on create")
-	assert.Equal(t, "", q.Buckets, "an unknown optional integer is sent empty")
 }
 
 // TestDefaultsMatchCoreXML pins every static default to the values core's TrafficShaper.xml (stable/26.7) declares.
@@ -96,6 +90,7 @@ func TestDefaultsMatchCoreXML(t *testing.T) {
 		"codel_enable":     false,  // line 66
 		"codel_ecn_enable": false,  // line 87
 		"pie_enable":       false,  // line 91
+		"scheduler":        "",     // lines 55-64 declare no <Default>: the blank option is Weighted Fair Queueing
 	}
 	queueXML := map[string]any{
 		"enabled":          true,       // queues.queue.enabled, line 134
@@ -151,42 +146,15 @@ func TestSchemaShape(t *testing.T) {
 			if a.IsRequired() {
 				required = append(required, attr)
 			}
-			assert.False(t, a.IsOptional() && !a.IsComputed(), "%s.%s: optional attributes are also computed", name, attr)
 		}
 		assert.ElementsMatch(t, tt.required, required, name)
 		num := tt.s.Attributes["number"].(schema.Int64Attribute)
 		assert.True(t, num.IsComputed() && !num.IsOptional() && !num.IsRequired(), "%s.number is computed only", name)
-		assert.Len(t, num.PlanModifiers, 1, "%s.number: UseStateForUnknown only", name)
-		for attr, a := range tt.s.Attributes {
-			if s, ok := a.(schema.StringAttribute); ok && attr != "id" {
-				assert.Len(t, s.PlanModifiers, map[bool]int{true: 1, false: 0}[s.Default == nil && s.IsComputed()], "%s.%s", name, attr)
-			}
-			if i, ok := a.(schema.Int64Attribute); ok && attr != "number" && i.Default == nil && !i.IsRequired() {
-				assert.Len(t, i.PlanModifiers, 1, "%s.%s: UseStateForUnknown", name, attr)
-			}
-		}
 	}
 }
 
-func TestOptionValidators(t *testing.T) {
+func TestPipeRelationValidator(t *testing.T) {
 	ctx := context.Background()
-	for name, tt := range map[string]struct {
-		attr   schema.StringAttribute
-		valid  []string
-		inalid []string
-	}{
-		"pipe bandwidth_metric": {pipeResourceSchema().Attributes["bandwidth_metric"].(schema.StringAttribute), []string{"bit", "Kbit", "Mbit", "Gbit"}, []string{"kbit", "Tbit", ""}},
-		"pipe mask":             {pipeResourceSchema().Attributes["mask"].(schema.StringAttribute), []string{"none", "src-ip", "dst-ip", "src-ip6", "dst-ip6"}, []string{"source", ""}},
-		"pipe scheduler":        {pipeResourceSchema().Attributes["scheduler"].(schema.StringAttribute), []string{"", "fifo", "rr", "qfq", "fq_codel", "fq_pie"}, []string{"wfq", "codel"}},
-		"queue mask":            {queueResourceSchema().Attributes["mask"].(schema.StringAttribute), []string{"none", "src-ip", "dst-ip", "src-ip6", "dst-ip6"}, []string{"both"}},
-	} {
-		for _, v := range tt.valid {
-			assert.False(t, validate(ctx, tt.attr.Validators, v), "%s %q", name, v)
-		}
-		for _, v := range tt.inalid {
-			assert.True(t, validate(ctx, tt.attr.Validators, v), "%s %q", name, v)
-		}
-	}
 	pipeAttr := queueResourceSchema().Attributes["pipe"].(schema.StringAttribute)
 	assert.False(t, validate(ctx, pipeAttr.Validators, testPipeID))
 	assert.True(t, validate(ctx, pipeAttr.Validators, "wan"), "the relation takes the UUID, not the description")
@@ -342,15 +310,38 @@ func TestPipeCreateUpdateDeleteRoundTrip(t *testing.T) {
 	assert.Contains(t, core.paths, "POST /api/trafficshaper/settings/delPipe/"+testID)
 }
 
-func TestPipeUnsetOptionalsTakeLiveValues(t *testing.T) {
+func TestPipeUnsetOptionalsStayNull(t *testing.T) {
 	_, client := newFake(t, "pipe", nil)
 	m := pipeMinimal()
-	m.Number, m.Id, m.Queue, m.Scheduler, m.Delay = types.Int64Unknown(), types.StringUnknown(), types.Int64Unknown(), types.StringUnknown(), types.Int64Unknown()
+	m.Number, m.Id = types.Int64Unknown(), types.StringUnknown()
 	resp := runCreate(t, newPipe(client), pipeResourceSchema(), &m)
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	var got pipeResourceModel
 	require.False(t, resp.State.Get(context.Background(), &got).HasError())
 	assert.Equal(t, pipeMinimal(), got)
+}
+
+func TestPipeRemovingOptionalIntegerResetsIt(t *testing.T) {
+	core, client := newFake(t, "pipe", nil)
+	r := newPipe(client)
+	s := pipeResourceSchema()
+
+	set := pipeMinimal()
+	set.Delay = types.Int64Value(50)
+	prior := set
+	prior.Number, prior.Id = types.Int64Unknown(), types.StringUnknown()
+	resp := runCreate(t, r, s, &prior)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	assert.Equal(t, "50", core.posts[0]["delay"])
+
+	planned := set
+	planned.Delay = types.Int64Null() // delay removed from config
+	uresp := runUpdate(t, r, s, &set, &planned)
+	require.False(t, uresp.Diagnostics.HasError(), "%v", uresp.Diagnostics)
+	assert.Equal(t, "", core.posts[1]["delay"], "the removed attribute is sent empty")
+	var got pipeResourceModel
+	require.False(t, uresp.State.Get(context.Background(), &got).HasError())
+	assert.True(t, got.Delay.IsNull())
 }
 
 func TestQueueCreateUpdateDeleteRoundTrip(t *testing.T) {

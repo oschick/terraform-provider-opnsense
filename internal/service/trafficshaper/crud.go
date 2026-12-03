@@ -212,7 +212,7 @@ func (r *crud[S, M]) Delete(ctx context.Context, req resource.DeleteRequest, res
 func (r *crud[S, M]) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	if !tools.IsUUID(req.ID) {
 		resp.Diagnostics.AddError("Invalid Import ID",
-			fmt.Sprintf("Expected the UUID of an traffic shaper %s, got %q.", r.kind, req.ID))
+			fmt.Sprintf("Expected the UUID of a traffic shaper %s, got %q.", r.kind, req.ID))
 		return
 	}
 
@@ -238,13 +238,11 @@ func numberAttr(what string) schema.Int64Attribute {
 	}
 }
 
-// optInt is an optional integer without a core default: unset keeps the live value.
+// optInt is an optional integer without a core default: unset sends an empty value, which core stores as unset.
 func optInt(description string) schema.Int64Attribute {
 	return schema.Int64Attribute{
-		MarkdownDescription: description + " Unset keeps the live value.",
+		MarkdownDescription: description,
 		Optional:            true,
-		Computed:            true,
-		PlanModifiers:       []planmodifier.Int64{int64planmodifier.UseStateForUnknown()},
 	}
 }
 

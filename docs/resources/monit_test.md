@@ -3,12 +3,12 @@
 page_title: "opnsense_monit_test Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
-  A monit test: a condition and the action monit takes when it holds. Services reference tests by their id.
+  A monit test: a condition and the action monit takes when it holds. Services reference tests by their id. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 ---
 
 # opnsense_monit_test (Resource)
 
-A monit test: a condition and the action monit takes when it holds. Services reference tests by their `id`.
+A monit test: a condition and the action monit takes when it holds. Services reference tests by their `id`. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 
 ## Example Usage
 
@@ -29,7 +29,6 @@ resource "opnsense_monit_test" "ping" {
 - `action` (String) Action when the condition holds: `alert`, `restart`, `start`, `stop`, `exec` or `unmonitor`.
 - `condition` (String) The monit condition, e.g. `failed ping`.
 - `name` (String) Name of the test, up to 255 of letters, digits, spaces and `._-`.
-- `type` (String) Test type, e.g. `Custom`, `Existence`, `SystemResource`, `ProcessResource`, `NetworkPing`, `SpaceUsage`.
 
 ### Optional
 
@@ -38,3 +37,4 @@ resource "opnsense_monit_test" "ping" {
 ### Read-Only
 
 - `id` (String) UUID of the test.
+- `type` (String) Test type. OPNsense derives it from `condition` on every create and condition change, so it cannot be set.

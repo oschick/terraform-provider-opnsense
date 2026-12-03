@@ -8,6 +8,7 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -55,7 +56,10 @@ func (r *destinationResource) Configure(ctx context.Context, req resource.Config
 }
 
 // readBack fetches the live object after a write. The library controller has
-// already reconfigured the service as part of the write.
+// already reconfigured the service as part of the write. Known limitation: a
+// reconfigure that fails after the write was saved is reported as an error but
+// not retried, because the next refresh sees the saved object and plans no
+// change; there is no applied flag as in opnsense_settings.
 func (r *destinationResource) readBack(ctx context.Context, id string) (*destinationResourceModel, error) {
 	live, err := r.client.Syslog().GetDestination(ctx, id)
 	if err != nil {
@@ -176,5 +180,11 @@ func (r *destinationResource) Delete(ctx context.Context, req resource.DeleteReq
 }
 
 func (r *destinationResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !tools.IsUUID(req.ID) {
+		resp.Diagnostics.AddError("Invalid Import ID",
+			fmt.Sprintf("Expected the UUID of the object, got %q.", req.ID))
+		return
+	}
+
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }

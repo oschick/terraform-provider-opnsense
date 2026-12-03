@@ -43,7 +43,7 @@ func destinationResourceSchema() schema.Schema {
 	}
 
 	return schema.Schema{
-		MarkdownDescription: "Remote syslog destinations. Logs matching the selected levels, facilities and programs are forwarded to the destination.",
+		MarkdownDescription: "Remote syslog destinations. Logs matching the selected levels, facilities and programs are forwarded to the destination. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.",
 
 		Attributes: map[string]schema.Attribute{
 			"enabled": schema.BoolAttribute{

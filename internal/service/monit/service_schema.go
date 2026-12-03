@@ -57,7 +57,7 @@ func serviceResourceSchema() schema.Schema {
 	}
 
 	return schema.Schema{
-		MarkdownDescription: "A monit service check. The system defaults `$HOST` and `RootFs` belong to OPNsense and are not managed here.",
+		MarkdownDescription: "A monit service check. The system defaults `$HOST` and `RootFs` belong to OPNsense and are not managed here; importing them is refused. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.",
 
 		Attributes: map[string]schema.Attribute{
 			"enabled": schema.BoolAttribute{

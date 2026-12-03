@@ -3,12 +3,12 @@
 page_title: "opnsense_monit_service Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
-  A monit service check. The system defaults $HOST and RootFs belong to OPNsense and are not managed here.
+  A monit service check. The system defaults $HOST and RootFs belong to OPNsense and are not managed here; importing them is refused. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 ---
 
 # opnsense_monit_service (Resource)
 
-A monit service check. The system defaults `$HOST` and `RootFs` belong to OPNsense and are not managed here.
+A monit service check. The system defaults `$HOST` and `RootFs` belong to OPNsense and are not managed here; importing them is refused. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 
 ## Example Usage
 

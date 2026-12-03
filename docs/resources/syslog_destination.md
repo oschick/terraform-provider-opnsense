@@ -3,12 +3,12 @@
 page_title: "opnsense_syslog_destination Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
-  Remote syslog destinations. Logs matching the selected levels, facilities and programs are forwarded to the destination.
+  Remote syslog destinations. Logs matching the selected levels, facilities and programs are forwarded to the destination. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 ---
 
 # opnsense_syslog_destination (Resource)
 
-Remote syslog destinations. Logs matching the selected levels, facilities and programs are forwarded to the destination.
+Remote syslog destinations. Logs matching the selected levels, facilities and programs are forwarded to the destination. Known limitation: when OPNsense saves a change but the service reconfigure then fails, the apply reports the error and the next plan shows no change, so the reconfigure is not retried; run it from the OPNsense GUI or change the object again.
 
 ## Example Usage
 

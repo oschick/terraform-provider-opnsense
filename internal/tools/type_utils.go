@@ -6,6 +6,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -123,3 +124,10 @@ func SetToStringSlice(set types.Set) []string {
 	set.ElementsAs(context.Background(), &list, false)
 	return list
 }
+
+// IsUUID reports whether s is a canonical UUID, the form of OPNsense object IDs.
+func IsUUID(s string) bool {
+	return uuidPattern.MatchString(s)
+}
+
+var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

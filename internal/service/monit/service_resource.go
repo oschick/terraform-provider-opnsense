@@ -8,6 +8,7 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -55,7 +56,10 @@ func (r *serviceResource) Configure(ctx context.Context, req resource.ConfigureR
 }
 
 // readBack fetches the live object after a write. The library controller has
-// already reconfigured the service as part of the write.
+// already reconfigured the service as part of the write. Known limitation: a
+// reconfigure that fails after the write was saved is reported as an error but
+// not retried, because the next refresh sees the saved object and plans no
+// change; there is no applied flag as in opnsense_settings.
 func (r *serviceResource) readBack(ctx context.Context, id string) (*serviceResourceModel, error) {
 	live, err := r.client.Monit().GetService(ctx, id)
 	if err != nil {
@@ -176,5 +180,23 @@ func (r *serviceResource) Delete(ctx context.Context, req resource.DeleteRequest
 }
 
 func (r *serviceResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	if !tools.IsUUID(req.ID) {
+		resp.Diagnostics.AddError("Invalid Import ID",
+			fmt.Sprintf("Expected the UUID of the object, got %q.", req.ID))
+		return
+	}
+
+	live, err := r.client.Monit().GetService(ctx, req.ID)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error",
+			fmt.Sprintf("Unable to read monit service %s for import, got error: %s", req.ID, err))
+		return
+	}
+	if live.Name == "$HOST" || live.Name == "RootFs" || live.Type.String() == "system" {
+		resp.Diagnostics.AddError("Import Not Allowed",
+			fmt.Sprintf("Monit service %q is a system default owned by OPNsense and cannot be managed.", live.Name))
+		return
+	}
+
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }

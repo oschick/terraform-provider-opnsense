@@ -33,7 +33,7 @@ Configure neighbors for BGP.
 - `link_local_interface` (String) Interface to use for IPv6 link-local neighbours. Must be a valid OPNsense interface in lowercase (e.g. `wan`). Please refer to the FRR documentation for more information.
 - `local_ip` (String) The local IP connecting to the neighbor. This is only required for BGP authentication.
 - `localas` (String) Local AS number presented to this neighbor.
-- `md5_password` (String) The password for BGP authentication.
+- `md5_password` (String, Sensitive) The password for BGP authentication.
 - `multi_hop` (Boolean) Enable multi-hop. Specifying ebgp-multihop allows sessions with eBGP neighbors to establish when they are multiple hops away. When the neighbor is not directly connected and this knob is not enabled, the session will not establish.
 - `multi_protocol` (Boolean) Mark this neighbor as multiprotocol capable per RFC 2283.
 - `next_hop_self` (Boolean) Enable the next-hop-self command.

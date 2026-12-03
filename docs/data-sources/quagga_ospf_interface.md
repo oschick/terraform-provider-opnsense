@@ -22,7 +22,7 @@ Configure OSPF interfaces.
 ### Read-Only
 
 - `area` (String) The OSPF area this interface belongs to.
-- `auth_key` (String) Authentication key.
+- `auth_key` (String, Sensitive) Authentication key.
 - `auth_key_id` (String) Authentication key ID.
 - `auth_type` (String) Authentication type.
 - `bfd` (Boolean) Enable BFD support for this interface.

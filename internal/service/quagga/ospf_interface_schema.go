@@ -66,6 +66,7 @@ func ospfInterfaceResourceSchema() schema.Schema {
 				},
 			},
 			"auth_key": schema.StringAttribute{
+				Sensitive:           true,
 				MarkdownDescription: "Authentication key. Defaults to `\"\"`.",
 				Optional:            true,
 				Computed:            true,
@@ -188,6 +189,7 @@ func ospfInterfaceDataSourceSchema() dschema.Schema {
 				Computed:            true,
 			},
 			"auth_key": dschema.StringAttribute{
+				Sensitive:           true,
 				MarkdownDescription: "Authentication key.",
 				Computed:            true,
 			},

@@ -24,7 +24,7 @@ resource "opnsense_quagga_ospf_interface" "example" {
 ### Optional
 
 - `area` (String) The OSPF area this interface belongs to. Defaults to `""`.
-- `auth_key` (String) Authentication key. Defaults to `""`.
+- `auth_key` (String, Sensitive) Authentication key. Defaults to `""`.
 - `auth_key_id` (String) Authentication key ID. Defaults to `"1"`.
 - `auth_type` (String) Authentication type. One of `""`, `"message-digest"`, `"plain"`. Defaults to `""`.
 - `bfd` (Boolean) Enable BFD support for this interface. Defaults to `false`.

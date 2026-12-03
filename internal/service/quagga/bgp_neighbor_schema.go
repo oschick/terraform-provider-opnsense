@@ -86,6 +86,7 @@ func quaggaBGPNeighborResourceSchema() schema.Schema {
 				Required:            true,
 			},
 			"md5_password": schema.StringAttribute{
+				Sensitive:           true,
 				MarkdownDescription: "The password for BGP authentication. Defaults to `\"\"`.",
 				Optional:            true,
 				Computed:            true,
@@ -322,6 +323,7 @@ func bgpNeighborDataSourceSchema() dschema.Schema {
 				Computed:            true,
 			},
 			"md5_password": dschema.StringAttribute{
+				Sensitive:           true,
 				MarkdownDescription: "The password for BGP authentication.",
 				Computed:            true,
 			},

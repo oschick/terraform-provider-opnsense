@@ -147,3 +147,8 @@ func TestBgpNeighborStructToSchemaFillsNewFields(t *testing.T) {
 	assert.False(t, m.Capabilities.IsNull())
 	assert.Empty(t, m.Capabilities.Elements())
 }
+
+func TestBgpNeighborMD5PasswordSensitive(t *testing.T) {
+	assert.True(t, quaggaBGPNeighborResourceSchema().Attributes["md5_password"].IsSensitive())
+	assert.True(t, bgpNeighborDataSourceSchema().Attributes["md5_password"].IsSensitive())
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/interfaces"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/ipsec"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/cron"
+	"github.com/browningluke/terraform-provider-opnsense/internal/service/dyndns"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/kea"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/monit"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/openvpn"
@@ -299,6 +300,7 @@ func (p *opnsenseProvider) Resources(ctx context.Context) []func() resource.Reso
 		interfaces.Resources(ctx),
 		ipsec.Resources(ctx),
 		cron.Resources(ctx),
+		dyndns.Resources(ctx),
 		kea.Resources(ctx),
 		monit.Resources(ctx),
 		openvpn.Resources(ctx),

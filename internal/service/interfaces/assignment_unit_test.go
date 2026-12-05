@@ -28,7 +28,7 @@ func assignmentModel(id, device string) assignmentResourceModel {
 		IPv6Type:           types.StringValue("idassoc6"),
 		IPv6Address:        types.StringValue(""),
 		IPv6Gateway:        types.StringValue(""),
-		IPv6TrackInterface: types.StringValue("wan"),
+		IPv6TrackInterface: types.StringValue("opt9"),
 		IPv6TrackPrefixID:  types.StringValue("0x1f"),
 	}
 }
@@ -44,7 +44,7 @@ const getItemFixture = `{"interface":{
  "ipaddr":"192.0.2.1/24","ipaddrv6":"",
  "gateway":{"":{"value":"None","selected":1}},
  "gatewayv6":{"":{"value":"None","selected":1}},
- "track6-interface":{"":{"value":"None","selected":0},"wan":{"value":"WAN","selected":1}},
+ "track6-interface":{"":{"value":"None","selected":0},"opt9":{"value":"OPT9","selected":1}},
  "track6-prefix-id":"0x1f",
  "disablevlanhwfilter":[{"value":"Enable","selected":1},{"value":"Disable","selected":0}]
 }}`
@@ -61,7 +61,7 @@ func TestAssignmentPayloadRoundTrip(t *testing.T) {
 		"descr": "iac_acc", "if": "vlan0.4093", "enable": "1", "lock": "0",
 		"type4": "staticv4", "ipaddr": "192.0.2.1/24", "gateway": "",
 		"type6": "idassoc6", "ipaddrv6": "", "gatewayv6": "",
-		"track6-interface": "wan", "track6-prefix-id": "0x1f",
+		"track6-interface": "opt9", "track6-prefix-id": "0x1f",
 	}, posted["interface"])
 
 	// Wire -> model: a getItem response reads back to the same model.
@@ -122,8 +122,38 @@ func TestAssignmentGuardCheck(t *testing.T) {
 func TestAssignmentGuardRegistry(t *testing.T) {
 	a, b := &api.Client{}, &api.Client{}
 	RegisterAssignmentGuard(a, AssignmentGuard{AllowCore: true, Protected: []string{"opt5"}})
-	assert.Equal(t, AssignmentGuard{AllowCore: true, Protected: []string{"opt5"}}, AssignmentGuardFor(a))
-	assert.Equal(t, AssignmentGuard{}, AssignmentGuardFor(b), "an unregistered client gets the strict zero guard")
+	g, ok := AssignmentGuardFor(a)
+	assert.True(t, ok)
+	assert.Equal(t, AssignmentGuard{AllowCore: true, Protected: []string{"opt5"}}, g)
+	_, ok = AssignmentGuardFor(b)
+	assert.False(t, ok, "an unregistered client has no guard")
+}
+
+func TestAssignmentConfigureFailsWithoutGuard(t *testing.T) {
+	r := &assignmentResource{}
+	var resp resource.ConfigureResponse
+	r.Configure(context.Background(), resource.ConfigureRequest{ProviderData: &api.Client{}}, &resp)
+	assert.True(t, resp.Diagnostics.HasError())
+	assert.False(t, r.configured)
+}
+
+func TestAssignmentGuardCheckTrack(t *testing.T) {
+	g := AssignmentGuard{Protected: []string{"opt5"}}
+	for track, refused := range map[string]bool{"": false, "opt2": false, "wan": true, "lan": true, "wwan": true, "opt5": true} {
+		assert.Equal(t, refused, g.checkTrack(track) != nil, track)
+		assert.NoError(t, AssignmentGuard{AllowCore: true, Protected: []string{"opt5"}}.checkTrack(track), track)
+	}
+}
+
+func TestValidProtectedEntry(t *testing.T) {
+	for s, ok := range map[string]bool{
+		"wan": true, "lan": true, "wwan": true, "opt3": true, "vtnet0": true, "igb1": true,
+		"vlan0.20": true, "vlan01": true, "qinq0.3.4": true, "lagg0": true, "wg1": true,
+		"WAN": false, "Lan": false, "vtnet 0": false, "": false, "opt": false, "vtnet": false,
+		"vlan0.": false, "LAN_MGMT": false, "0vtnet": false, "vtnet0,vtnet1": false,
+	} {
+		assert.Equal(t, ok, ValidProtectedEntry(s), "%q", s)
+	}
 }
 
 func assignmentSchemaFor(t *testing.T) (*assignmentResource, resource.SchemaResponse) {
@@ -173,6 +203,8 @@ func TestAssignmentModifyPlanGuard(t *testing.T) {
 	newProtected.Device = types.StringValue("vtnet0")
 	newUnknownDevice := newOne
 	newUnknownDevice.Device = types.StringUnknown()
+	opt3TrackWan := opt3
+	opt3TrackWan.IPv6TrackInterface = types.StringValue("wan")
 	relinkProtected := opt3
 	relinkProtected.Device = types.StringValue("vtnet0")
 
@@ -196,6 +228,8 @@ func TestAssignmentModifyPlanGuard(t *testing.T) {
 		{"locked destroy refused", g, true, ptr(opt3Locked), nil, "Interface assignment locked"},
 		{"unlocked destroy allowed", g, true, ptr(opt3), nil, ""},
 		{"unconfigured provider skips", AssignmentGuard{}, false, ptr(wan), nil, ""},
+		{"tracking wan refused", g, true, ptr(opt3), ptr(opt3TrackWan), "Interface assignment refused"},
+		{"tracking wan with override", allow, true, ptr(opt3), ptr(opt3TrackWan), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := modifyPlan(t, tc.g, tc.configured, tc.state, tc.plan)

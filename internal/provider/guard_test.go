@@ -2,6 +2,9 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
@@ -13,9 +16,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// overviewServer serves the interfaces overview with wan/vtnet0, lan/vtnet1 and
+// the unassigned trunk vtnet2.
+func overviewServer(t *testing.T) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/interfaces/overview/interfaces_info" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, `{"total":3,"rowCount":3,"current":1,"rows":[
+			{"identifier":"wan","device":"vtnet0"},{"identifier":"lan","device":"vtnet1"},{"identifier":"","device":"vtnet2"}]}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func strList(vals ...string) tftypes.Value {
+	list := tftypes.List{ElementType: tftypes.String}
+	if vals == nil {
+		return tftypes.NewValue(list, nil)
+	}
+	elems := make([]tftypes.Value, len(vals))
+	for i, v := range vals {
+		elems[i] = tftypes.NewValue(tftypes.String, v)
+	}
+	return tftypes.NewValue(list, elems)
+}
+
 // configure runs the provider's Configure with the given guard attributes and
 // returns the client it hands to resources.
-func configure(t *testing.T, allowCore, protected tftypes.Value) (*api.Client, provider.ConfigureResponse) {
+func configure(t *testing.T, uri string, allowCore, protected tftypes.Value) (*api.Client, provider.ConfigureResponse) {
 	t.Helper()
 	ctx := context.Background()
 	p := &opnsenseProvider{}
@@ -27,9 +58,10 @@ func configure(t *testing.T, allowCore, protected tftypes.Value) (*api.Client, p
 	for name, at := range typ.AttributeTypes {
 		vals[name] = tftypes.NewValue(at, nil)
 	}
-	vals["uri"] = tftypes.NewValue(tftypes.String, "https://192.0.2.10")
+	vals["uri"] = tftypes.NewValue(tftypes.String, uri)
 	vals["api_key"] = tftypes.NewValue(tftypes.String, "key")
 	vals["api_secret"] = tftypes.NewValue(tftypes.String, "secret")
+	vals["retries"] = tftypes.NewValue(tftypes.Number, 1)
 	vals["allow_core_interfaces"] = allowCore
 	vals["protected_interfaces"] = protected
 
@@ -40,22 +72,45 @@ func configure(t *testing.T, allowCore, protected tftypes.Value) (*api.Client, p
 }
 
 func TestConfigureRegistersAssignmentGuard(t *testing.T) {
-	list := tftypes.List{ElementType: tftypes.String}
+	uri := overviewServer(t)
 
-	c, resp := configure(t, tftypes.NewValue(tftypes.Bool, true),
-		tftypes.NewValue(list, []tftypes.Value{tftypes.NewValue(tftypes.String, "opt5"), tftypes.NewValue(tftypes.String, "vtnet0")}))
+	c, resp := configure(t, uri, tftypes.NewValue(tftypes.Bool, true), strList("wan", "vtnet0", "vtnet2"))
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	require.NotNil(t, c)
-	assert.Equal(t, interfaces.AssignmentGuard{AllowCore: true, Protected: []string{"opt5", "vtnet0"}}, interfaces.AssignmentGuardFor(c))
+	assert.Zero(t, resp.Diagnostics.WarningsCount(), "every entry matches a live key or device")
+	g, ok := interfaces.AssignmentGuardFor(c)
+	require.True(t, ok)
+	assert.Equal(t, interfaces.AssignmentGuard{AllowCore: true, Protected: []string{"wan", "vtnet0", "vtnet2"}}, g)
 
-	c, resp = configure(t, tftypes.NewValue(tftypes.Bool, nil), tftypes.NewValue(list, nil))
+	// Unset: no lookup (the URI is unreachable), core refused, nothing protected.
+	c, resp = configure(t, "http://127.0.0.1:1", tftypes.NewValue(tftypes.Bool, nil), strList())
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	assert.Equal(t, interfaces.AssignmentGuard{}, interfaces.AssignmentGuardFor(c), "unset means core interfaces refused, nothing protected")
+	assert.Zero(t, resp.Diagnostics.WarningsCount())
+	g, ok = interfaces.AssignmentGuardFor(c)
+	require.True(t, ok)
+	assert.Equal(t, interfaces.AssignmentGuard{}, g)
 
 	t.Setenv("OPNSENSE_ALLOW_CORE_INTERFACES", "true")
-	c, _ = configure(t, tftypes.NewValue(tftypes.Bool, nil), tftypes.NewValue(list, nil))
-	assert.False(t, interfaces.AssignmentGuardFor(c).AllowCore, "never read from the environment")
+	c, _ = configure(t, uri, tftypes.NewValue(tftypes.Bool, nil), strList())
+	g, _ = interfaces.AssignmentGuardFor(c)
+	assert.False(t, g.AllowCore, "never read from the environment")
 
-	_, resp = configure(t, tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue), tftypes.NewValue(list, nil))
+	_, resp = configure(t, uri, tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue), strList())
 	assert.True(t, resp.Diagnostics.HasError(), "an unknown guard setting is refused")
+}
+
+func TestConfigureProtectedInterfacesFailClosed(t *testing.T) {
+	uri := overviewServer(t)
+
+	for _, typo := range []string{"WAN", "vtnet 0", "opt", "Lan_Mgmt", ""} {
+		_, resp := configure(t, uri, tftypes.NewValue(tftypes.Bool, nil), strList("wan", typo))
+		assert.True(t, resp.Diagnostics.HasError(), "%q must be rejected", typo)
+	}
+
+	_, resp := configure(t, uri, tftypes.NewValue(tftypes.Bool, nil), strList("wan", "opt9", "igb7"))
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	assert.Equal(t, 2, resp.Diagnostics.WarningsCount(), "opt9 and igb7 match nothing live")
+
+	_, resp = configure(t, "http://127.0.0.1:1", tftypes.NewValue(tftypes.Bool, nil), strList("wan"))
+	require.False(t, resp.Diagnostics.HasError(), "an unreachable lookup does not block the guard")
+	assert.Equal(t, 1, resp.Diagnostics.WarningsCount())
 }

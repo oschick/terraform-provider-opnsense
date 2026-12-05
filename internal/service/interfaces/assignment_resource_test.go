@@ -50,7 +50,7 @@ func TestAccInterfacesAssignmentResource(t *testing.T) {
 					resource.TestCheckResourceAttr(addr, "device", "vlan0.4093"),
 					resource.TestCheckResourceAttr(addr, "description", "iac_acc"),
 					resource.TestCheckResourceAttr(addr, "enabled", "false"),
-					resource.TestCheckResourceAttr(addr, "lock", "false"),
+					resource.TestCheckResourceAttr(addr, "lock", "true"),
 					resource.TestCheckResourceAttr(addr, "ipv4_type", ""),
 					func(s *terraform.State) error {
 						key = s.RootModule().Resources[addr].Primary.ID
@@ -68,8 +68,10 @@ func TestAccInterfacesAssignmentResource(t *testing.T) {
   description  = "iac_acc_changed"
   enabled      = true
   ipv4_type    = "staticv4"
-  ipv4_address = "192.0.2.1/24"`),
+  ipv4_address = "192.0.2.1/24"
+  lock         = false`),
 				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "lock", "false"),
 					resource.TestCheckResourceAttr(addr, "description", "iac_acc_changed"),
 					resource.TestCheckResourceAttr(addr, "enabled", "true"),
 					resource.TestCheckResourceAttr(addr, "ipv4_type", "staticv4"),
@@ -83,7 +85,8 @@ func TestAccInterfacesAssignmentResource(t *testing.T) {
   description  = "iac_acc_changed"
   enabled      = true
   ipv4_type    = "staticv4"
-  ipv4_address = "192.0.2.1/24"`) + `
+  ipv4_address = "192.0.2.1/24"
+  lock         = false`) + `
 resource "opnsense_interfaces_assignment" "wan" {
   device = "vtnet0"
 }

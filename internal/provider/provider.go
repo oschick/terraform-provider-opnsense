@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 
@@ -29,8 +30,6 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/unbound"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/wireguard"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
-	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -120,12 +119,9 @@ func (p *opnsenseProvider) Schema(ctx context.Context, req provider.SchemaReques
 				Optional:            true,
 			},
 			"protected_interfaces": schema.ListAttribute{
-				MarkdownDescription: "Interface keys (e.g. `opt3`) and devices (e.g. `vtnet0`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the interface that carries the provider's own API path. Not read from the environment.",
+				MarkdownDescription: "Interface keys (`wan`, `lan`, `wwan`, `optN`) and device names (e.g. `vtnet0`, `vlan0.20`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the key of the interface that carries the provider's own API path, its device, and that device's parent (trunk) device. Any other form of entry is rejected, and an entry that matches no live interface or device gives a warning. Not read from the environment.",
 				Optional:            true,
 				ElementType:         types.StringType,
-				Validators: []validator.List{
-					listvalidator.ValueStringsAre(stringvalidator.LengthAtLeast(1)),
-				},
 			},
 		},
 	}
@@ -215,6 +211,17 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 	var protectedInterfaces []string
 	if !data.ProtectedInterfaces.IsNull() && !data.ProtectedInterfaces.IsUnknown() {
 		resp.Diagnostics.Append(data.ProtectedInterfaces.ElementsAs(ctx, &protectedInterfaces, false)...)
+	}
+	// Checked here, not by a schema validator, so a value that was unknown
+	// during validation is still checked. A malformed entry would protect nothing.
+	for _, p := range protectedInterfaces {
+		if !interfaces.ValidProtectedEntry(p) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("protected_interfaces"),
+				"Invalid protected interface",
+				fmt.Sprintf("%q is neither an interface key (wan, lan, wwan, optN) nor a device name such as vtnet0 or vlan0.20. Keys and devices are lowercase.", p),
+			)
+		}
 	}
 
 	if resp.Diagnostics.HasError() {
@@ -325,6 +332,7 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 		AllowCore: data.AllowCoreInterfaces.ValueBool(),
 		Protected: protectedInterfaces,
 	})
+	resp.Diagnostics.Append(interfaces.WarnUnmatchedProtected(ctx, client, protectedInterfaces)...)
 
 	resp.DataSourceData = client
 	resp.ResourceData = client

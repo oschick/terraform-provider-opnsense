@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 
@@ -36,11 +37,15 @@ type assignmentResource struct {
 	configured bool
 }
 
-// assignmentWriteMu serialises the pending check, write and apply of every
+// assignmentWriteMu serialises the queue checks, write and apply of every
 // assignment resource in this process. One apply activates every queued
-// change, so a concurrent write would otherwise look like a foreign pending
+// change, so a concurrent write would otherwise look like a foreign queued
 // change.
 var assignmentWriteMu sync.Mutex
+
+// errQueuedBefore is returned when changes were queued before our write.
+var errQueuedBefore = errors.New("OPNsense has interface assignment changes queued that are not applied, and applying this change would activate them too. " +
+	"Review them under Interfaces: Assignments and revert them (or apply them once understood), then retry")
 
 func (r *assignmentResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_interfaces_assignment"
@@ -65,8 +70,15 @@ func (r *assignmentResource) Configure(ctx context.Context, req resource.Configu
 		return
 	}
 
+	guard, ok := AssignmentGuardFor(apiClient)
+	if !ok {
+		resp.Diagnostics.AddError("Interface assignment guard missing",
+			"The provider did not register its interface assignment guard, so this resource refuses to run. Please report this issue to the provider developers.")
+		return
+	}
+
 	r.client = opnsense.NewClient(apiClient)
-	r.guard = AssignmentGuardFor(apiClient)
+	r.guard = guard
 	r.configured = true
 }
 
@@ -74,6 +86,16 @@ func (r *assignmentResource) Configure(ctx context.Context, req resource.Configu
 func (r *assignmentResource) refused(diags *diag.Diagnostics, key string, writes bool, devices ...string) bool {
 	if err := r.guard.check(key, writes, devices...); err != nil {
 		diags.AddError("Interface assignment refused", err.Error())
+		return true
+	}
+	return false
+}
+
+// refusedTrack adds an error and returns true when the guard refuses the
+// IPv6 track interface.
+func (r *assignmentResource) refusedTrack(diags *diag.Diagnostics, track string) bool {
+	if err := r.guard.checkTrack(track); err != nil {
+		diags.AddAttributeError(path.Root("ipv6_track_interface"), "Interface assignment refused", err.Error())
 		return true
 	}
 	return false
@@ -109,6 +131,9 @@ func (r *assignmentResource) ModifyPlan(ctx context.Context, req resource.Modify
 	}
 	writes := state == nil || plan == nil || !req.Plan.Raw.Equal(req.State.Raw)
 	if r.refused(&resp.Diagnostics, key, writes, devices...) {
+		return
+	}
+	if writes && plan != nil && r.refusedTrack(&resp.Diagnostics, plan.IPv6TrackInterface.ValueString()) {
 		return
 	}
 
@@ -160,22 +185,82 @@ func (r *assignmentResource) ValidateConfig(ctx context.Context, req resource.Va
 	}
 }
 
-// writeLocked runs a write after checking that no assignment change is
-// pending. The library applies (reconfigures) after the write, and that apply
-// would activate any change queued elsewhere, for example in the web UI.
-func (r *assignmentResource) writeLocked(ctx context.Context, write func() error) error {
+// writeAndApply runs one write and applies it, holding assignmentWriteMu:
+//
+//  1. refuse if anything is queued already, since the apply would activate it;
+//  2. for an existing interface (key set), read it live and run the guard on
+//     the live key and device, so a stale plan or -refresh=false can't bypass it;
+//  3. write; the library only queues the change;
+//  4. if nothing is queued (description or lock only), stop; if the write
+//     queued any interface but ours, stop without applying and name them;
+//  5. apply.
+//
+// It returns the key the write returned (for an add) or key.
+func (r *assignmentResource) writeAndApply(ctx context.Context, key string, write func() (string, error)) (string, error) {
 	assignmentWriteMu.Lock()
 	defer assignmentWriteMu.Unlock()
+	c := r.client.Interfaces()
 
-	pending, err := r.client.Interfaces().AssignmentPendingGet(ctx)
+	before, err := c.AssignmentPending(ctx)
 	if err != nil {
-		return fmt.Errorf("check for pending interface changes: %w", err)
+		return "", fmt.Errorf("check for queued interface changes: %w", err)
 	}
-	if pending.Status != "ok" {
-		return errors.New("OPNsense has interface assignment changes that are not applied yet, and applying this change would activate them too. " +
-			"Review them under Interfaces: Assignments and apply or undo them, then retry")
+	if before.Status != "ok" {
+		return "", errQueuedBefore
 	}
-	return write()
+
+	if key != "" {
+		if !assignmentKeyRe.MatchString(key) {
+			return "", fmt.Errorf("the ID %q is not an interface key such as opt3", key)
+		}
+		live, err := c.GetAssignment(ctx, key)
+		if err != nil {
+			return "", fmt.Errorf("read interface %q before the write: %w", key, err)
+		}
+		if err := r.guard.check(key, true, live.Device.String()); err != nil {
+			return "", err
+		}
+	}
+
+	id, err := write()
+	if id == "" {
+		id = key
+	}
+	if err != nil {
+		return id, err
+	}
+
+	after, err := c.AssignmentPending(ctx)
+	if err != nil {
+		return id, fmt.Errorf("check the queue after the write: %w; the change to %q may be queued but is not applied", err, id)
+	}
+	if after.Status == "ok" {
+		return id, nil // saved directly, nothing to apply
+	}
+	search, err := c.AssignmentSearch(ctx)
+	if err != nil {
+		return id, fmt.Errorf("list the queue after the write: %w; the change to %q is queued but not applied", err, id)
+	}
+	var others []string
+	for _, row := range search.Rows {
+		if row.PendingAction != "" && row.Identifier != id {
+			others = append(others, fmt.Sprintf("%s (%s)", row.Identifier, row.PendingAction))
+		}
+	}
+	if len(others) > 0 {
+		sort.Strings(others)
+		return id, fmt.Errorf("saving %q also queued changes to other interfaces: %s. Nothing was applied. "+
+			"Revert the queued changes under Interfaces: Assignments, then retry", id, strings.Join(others, ", "))
+	}
+
+	res, err := c.AssignmentReconfigure(ctx)
+	if err != nil {
+		return id, fmt.Errorf("apply: %w; the change to %q stays queued", err, id)
+	}
+	if res.Status != "ok" {
+		return id, fmt.Errorf("OPNsense reported %q for the apply; the change to %q stays queued. Review it under Interfaces: Assignments", res.Status, id)
+	}
+	return id, nil
 }
 
 // assignmentDiff returns the JSON keys whose values differ between sent and live.
@@ -191,13 +276,17 @@ func assignmentDiff(sent, live *interfaces.Assignment) []string {
 }
 
 // readBack fetches the live assignment and, after a write, checks it against
-// what was sent. Only the names of differing fields are reported.
+// what was sent. Only the names of differing fields are reported. A queued
+// change is an error, so a failed apply never reads as clean.
 func (r *assignmentResource) readBack(ctx context.Context, id string, sent *interfaces.Assignment) (*assignmentResourceModel, error) {
 	live, err := r.client.Interfaces().GetAssignment(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	model := convertAssignmentStructToSchema(live, id)
+	if live.PendingAction != "" {
+		return model, fmt.Errorf("interface %q has a queued %q change that is not applied. Review it under Interfaces: Assignments and revert or apply it", id, live.PendingAction)
+	}
 	if sent != nil {
 		if diff := assignmentDiff(sent, live); len(diff) > 0 {
 			return model, fmt.Errorf("OPNsense saved interface %q but returned different values for: %s; the write did not take effect", id, strings.Join(diff, ", "))
@@ -212,16 +301,14 @@ func (r *assignmentResource) Create(ctx context.Context, req resource.CreateRequ
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if r.refused(&resp.Diagnostics, "", true, data.Device.ValueString()) {
+	if r.refused(&resp.Diagnostics, "", true, data.Device.ValueString()) ||
+		r.refusedTrack(&resp.Diagnostics, data.IPv6TrackInterface.ValueString()) {
 		return
 	}
 
 	sent := convertAssignmentSchemaToStruct(&data)
-	var id string
-	err := r.writeLocked(ctx, func() error {
-		var addErr error
-		id, addErr = r.client.Interfaces().AddAssignment(ctx, sent)
-		return addErr
+	id, err := r.writeAndApply(ctx, "", func() (string, error) {
+		return r.client.Interfaces().AddAssignment(ctx, sent)
 	})
 
 	// When the read-back fails, state takes what was sent so the created
@@ -257,14 +344,21 @@ func (r *assignmentResource) Read(ctx context.Context, req resource.ReadRequest,
 	}
 
 	model, err := r.readBack(ctx, id, nil)
-	if err != nil {
-		var notFoundError *errs.NotFoundError
-		if errors.As(err, &notFoundError) {
-			tflog.Warn(ctx, "interface assignment not present in remote, removing from state")
-			resp.State.RemoveResource(ctx)
+	var notFoundError *errs.NotFoundError
+	if errors.As(err, &notFoundError) {
+		// An interface queued for deletion reads as not found too; only an
+		// empty queue proves it is gone.
+		pending, pendErr := r.client.Interfaces().AssignmentPending(ctx)
+		if pendErr != nil || pending.Status != "ok" {
+			resp.Diagnostics.AddError("Interface assignment queued",
+				fmt.Sprintf("Interface %q is not found while assignment changes are queued (it may be queued for deletion). Review them under Interfaces: Assignments and revert or apply them.", id))
 			return
 		}
-
+		tflog.Warn(ctx, "interface assignment not present in remote, removing from state")
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	if err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to read interface assignment, got error: %s", err))
 		return
@@ -285,13 +379,14 @@ func (r *assignmentResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	id := state.Id.ValueString()
-	if r.refused(&resp.Diagnostics, id, true, state.Device.ValueString(), data.Device.ValueString()) {
+	if r.refused(&resp.Diagnostics, id, true, state.Device.ValueString(), data.Device.ValueString()) ||
+		r.refusedTrack(&resp.Diagnostics, data.IPv6TrackInterface.ValueString()) {
 		return
 	}
 
 	sent := convertAssignmentSchemaToStruct(&data)
-	if err := r.writeLocked(ctx, func() error {
-		return r.client.Interfaces().UpdateAssignment(ctx, id, sent)
+	if _, err := r.writeAndApply(ctx, id, func() (string, error) {
+		return "", r.client.Interfaces().UpdateAssignment(ctx, id, sent)
 	}); err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to update interface assignment, got error: %s", err))
@@ -319,8 +414,8 @@ func (r *assignmentResource) Delete(ctx context.Context, req resource.DeleteRequ
 		return
 	}
 
-	if err := r.writeLocked(ctx, func() error {
-		return r.client.Interfaces().DeleteAssignment(ctx, id)
+	if _, err := r.writeAndApply(ctx, id, func() (string, error) {
+		return "", r.client.Interfaces().DeleteAssignment(ctx, id)
 	}); err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to delete interface assignment, got error: %s", err))

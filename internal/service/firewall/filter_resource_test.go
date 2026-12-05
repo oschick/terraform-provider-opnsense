@@ -290,6 +290,7 @@ func TestAccFirewallFilterResource_Floating(t *testing.T) {
 	})
 }
 
+// The steps use LAN: a block on WAN would cut a test runner that reaches the API through WAN.
 func TestAccFirewallFilterResource_DirectionAny(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccPreCheck(t) },
@@ -297,7 +298,7 @@ func TestAccFirewallFilterResource_DirectionAny(t *testing.T) {
 		Steps: []resource.TestStep{
 			// Create with direction "any"
 			{
-				Config: testAccFirewallFilterResourceConfigMinimal("wan", "pass", "any", "any"),
+				Config: testAccFirewallFilterResourceConfigMinimal("lan", "pass", "any", "any"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("opnsense_firewall_filter.test", "filter.direction", "any"),
 					resource.TestCheckResourceAttr("opnsense_firewall_filter.test", "filter.action", "pass"),
@@ -312,14 +313,14 @@ func TestAccFirewallFilterResource_DirectionAny(t *testing.T) {
 			},
 			// Update from direction "any" to "in"
 			{
-				Config: testAccFirewallFilterResourceConfigMinimal("wan", "pass", "in", "any"),
+				Config: testAccFirewallFilterResourceConfigMinimal("lan", "pass", "in", "any"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("opnsense_firewall_filter.test", "filter.direction", "in"),
 				),
 			},
 			// Update from direction "in" to "any"
 			{
-				Config: testAccFirewallFilterResourceConfigMinimal("wan", "block", "any", "TCP"),
+				Config: testAccFirewallFilterResourceConfigMinimal("lan", "block", "any", "TCP"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("opnsense_firewall_filter.test", "filter.direction", "any"),
 					resource.TestCheckResourceAttr("opnsense_firewall_filter.test", "filter.action", "block"),

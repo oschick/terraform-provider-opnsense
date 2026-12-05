@@ -35,7 +35,7 @@ func ValidProtectedEntry(s string) bool {
 // opnsense_interfaces_assignment.
 type AssignmentGuard struct {
 	// AllowCore permits changing and deleting the core interfaces, and tracking
-	// a core or protected interface for IPv6.
+	// a core interface for IPv6. It never unlocks a protected interface.
 	AllowCore bool
 	// Protected lists interface keys and devices refused for every operation.
 	Protected []string
@@ -87,14 +87,17 @@ func (g AssignmentGuard) check(key string, writes bool, devices ...string) error
 	return nil
 }
 
-// checkTrack refuses IPv6 tracking of a core or protected interface without
-// allow_core_interfaces: applying it can restart the DHCPv6 client on the
-// tracked interface.
+// checkTrack refuses IPv6 tracking of a protected interface, and of a core
+// interface without allow_core_interfaces: applying it can restart the DHCPv6
+// client on the tracked interface.
 func (g AssignmentGuard) checkTrack(track string) error {
-	if track == "" || g.AllowCore || !(coreInterfaces[track] || g.protects(track)) {
+	if g.protects(track) {
+		return fmt.Errorf("ipv6_track_interface %q is listed in the provider's protected_interfaces and can't be tracked; tracking it can restart its DHCPv6 client", track)
+	}
+	if track == "" || g.AllowCore || !coreInterfaces[track] {
 		return nil
 	}
-	return fmt.Errorf("ipv6_track_interface %q is a core or protected interface; tracking it can restart its DHCPv6 client and needs allow_core_interfaces = true on the provider", track)
+	return fmt.Errorf("ipv6_track_interface %q is a core interface; tracking it can restart its DHCPv6 client and needs allow_core_interfaces = true on the provider", track)
 }
 
 // WarnUnmatchedProtected warns about protected entries that match no live

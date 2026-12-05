@@ -71,7 +71,7 @@ resource "opnsense_interfaces_assignment" "guest" {
 - `ipv4_type` (String) IPv4 configuration type. One of `""` (none), `staticv4`, `dhcp`, `pppoe`, `ppp`, `pptp`, `l2tp`; the point-to-point types need a matching PPP device. Defaults to `""`.
 - `ipv6_address` (String) Static IPv6 address with prefix length, e.g. `2001:db8::1/64`. Required with `ipv6_type = "staticv6"`, not allowed otherwise. Defaults to `""`.
 - `ipv6_gateway` (String) Name of the IPv6 upstream gateway for a static configuration; it must belong to this interface. Defaults to `""`.
-- `ipv6_track_interface` (String) Parent interface key whose delegated prefix is used, for `ipv6_type` `idassoc6` or `track6` only. A core (`wan`, `lan`, `wwan`) or protected interface needs `allow_core_interfaces = true`, since applying can restart its DHCPv6 client. Defaults to `""`.
+- `ipv6_track_interface` (String) Parent interface key whose delegated prefix is used, for `ipv6_type` `idassoc6` or `track6` only. A core interface (`wan`, `lan`, `wwan`) needs `allow_core_interfaces = true`, and a protected interface is refused, since applying can restart its DHCPv6 client. Defaults to `""`.
 - `ipv6_track_prefix_id` (String) Prefix ID within the delegated prefix, for `idassoc6` or `track6`, as a lowercase hex number of at most 16 digits without leading zeros, e.g. `0x0` or `0x1f`; `""` means unset. Defaults to `""`.
 - `ipv6_type` (String) IPv6 configuration type. One of `""` (none), `staticv6`, `dhcp6`, `linklocal`, `slaac`, `6rd`, `6to4`, `idassoc6`, `track6`, `pppoev6`. Defaults to `""`.
 - `lock` (Boolean) Prevent removal of the interface, as in the web UI. Deleting the resource is refused while it is set, so apply `lock = false` before a destroy. Defaults to `true`, core's default.

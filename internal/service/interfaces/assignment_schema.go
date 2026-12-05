@@ -87,7 +87,7 @@ func assignmentResourceSchema() schema.Schema {
 				stringvalidator.OneOf(ipv6Types...)),
 			"ipv6_address":         optionalString("Static IPv6 address with prefix length, e.g. `2001:db8::1/64`. Required with `ipv6_type = \"staticv6\"`, not allowed otherwise."),
 			"ipv6_gateway":         optionalString("Name of the IPv6 upstream gateway for a static configuration; it must belong to this interface."),
-			"ipv6_track_interface": optionalString("Parent interface key whose delegated prefix is used, for `ipv6_type` `idassoc6` or `track6` only. A core (`wan`, `lan`, `wwan`) or protected interface needs `allow_core_interfaces = true`, since applying can restart its DHCPv6 client."),
+			"ipv6_track_interface": optionalString("Parent interface key whose delegated prefix is used, for `ipv6_type` `idassoc6` or `track6` only. A core interface (`wan`, `lan`, `wwan`) needs `allow_core_interfaces = true`, and a protected interface is refused, since applying can restart its DHCPv6 client."),
 			"ipv6_track_prefix_id": optionalString("Prefix ID within the delegated prefix, for `idassoc6` or `track6`, as a lowercase hex number of at most 16 digits without leading zeros, e.g. `0x0` or `0x1f`; `\"\"` means unset.",
 				stringvalidator.RegexMatches(regexp.MustCompile(`^(0x0|0x[1-9a-f][0-9a-f]{0,15})?$`), "must be a lowercase hex number such as 0x0 or 0x1f, without leading zeros")),
 			"id": schema.StringAttribute{

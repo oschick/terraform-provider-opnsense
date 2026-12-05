@@ -141,7 +141,10 @@ func TestAssignmentGuardCheckTrack(t *testing.T) {
 	g := AssignmentGuard{Protected: []string{"opt5"}}
 	for track, refused := range map[string]bool{"": false, "opt2": false, "wan": true, "lan": true, "wwan": true, "opt5": true} {
 		assert.Equal(t, refused, g.checkTrack(track) != nil, track)
-		assert.NoError(t, AssignmentGuard{AllowCore: true, Protected: []string{"opt5"}}.checkTrack(track), track)
+	}
+	allow := AssignmentGuard{AllowCore: true, Protected: []string{"opt5"}}
+	for track, refused := range map[string]bool{"": false, "opt2": false, "wan": false, "lan": false, "wwan": false, "opt5": true} {
+		assert.Equal(t, refused, allow.checkTrack(track) != nil, "allow_core_interfaces never unlocks a protected track target: %s", track)
 	}
 }
 

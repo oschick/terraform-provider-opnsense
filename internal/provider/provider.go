@@ -8,6 +8,7 @@ import (
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/acmeclient"
+	"github.com/browningluke/terraform-provider-opnsense/internal/service/auth"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/diagnostics"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/dnsmasq"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/firewall"
@@ -64,6 +65,7 @@ type OPNsenseProviderModel struct {
 
 	AllowCoreInterfaces types.Bool `tfsdk:"allow_core_interfaces"`
 	ProtectedInterfaces types.List `tfsdk:"protected_interfaces"`
+	ProtectedUsers types.Set `tfsdk:"protected_users"`
 }
 
 func (p *opnsenseProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -122,6 +124,13 @@ func (p *opnsenseProvider) Schema(ctx context.Context, req provider.SchemaReques
 				MarkdownDescription: "Interface keys (`wan`, `lan`, `wwan`, `optN`) and device names (e.g. `vtnet0`, `vlan0.20`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the key of the interface that carries the provider's own API path, its device, and that device's parent (trunk) device. Any other form of entry is rejected, and an entry that matches no live interface or device gives a warning. Not read from the environment.",
 				Optional:            true,
 				ElementType:         types.StringType,
+			},
+			"protected_users": schema.SetAttribute{
+				MarkdownDescription: "Names of the users that `opnsense_auth_user` and `opnsense_auth_group` must never write: the users automation logs in with. " +
+					"Before every write the provider resolves them on the firewall and refuses the write to such a user, to a user sharing their uid, and to any group they are a member of. " +
+					"Those resources refuse every write while this is unset; an empty set protects no one.",
+				ElementType: types.StringType,
+				Optional:    true,
 			},
 		},
 	}
@@ -222,6 +231,15 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 				fmt.Sprintf("%q is neither an interface key (wan, lan, wwan, optN) nor a device name such as vtnet0 or vlan0.20. Keys and devices are lowercase.", p),
 			)
 		}
+	}
+
+	if data.ProtectedUsers.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("protected_users"),
+			"Unknown OPNsense API Value: protected_users",
+			"The provider cannot guard OPNsense users and groups as there is an unknown configuration value for protected_users. "+
+				"Set the value statically in the configuration.",
+		)
 	}
 
 	if resp.Diagnostics.HasError() {
@@ -334,6 +352,15 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 	})
 	resp.Diagnostics.Append(interfaces.WarnUnmatchedProtected(ctx, client, protectedInterfaces)...)
 
+	if !data.ProtectedUsers.IsNull() {
+		var names []string
+		resp.Diagnostics.Append(data.ProtectedUsers.ElementsAs(ctx, &names, false)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		auth.SetProtectedUsers(client, names)
+	}
+
 	resp.DataSourceData = client
 	resp.ResourceData = client
 	resp.EphemeralResourceData = client
@@ -342,6 +369,7 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 func (p *opnsenseProvider) Resources(ctx context.Context) []func() resource.Resource {
 	controllers := [][]func() resource.Resource{
 		acmeclient.Resources(ctx),
+		auth.Resources(ctx),
 		diagnostics.Resources(ctx),
 		dnsmasq.Resources(ctx),
 		firewall.Resources(ctx),

@@ -200,8 +200,10 @@ func TestUserPostsOnlyAllowlistedKeys(t *testing.T) {
 	m.Name = types.StringValue("carol")
 	resp = runCreate(t, newUser(t, client), userResourceSchema(), &m)
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	assert.Equal(t, []string{"comment", "descr", "disabled", "email", "expires", "name"}, keys(f.posts[1].body),
-		"no password and no memberships are posted when unset")
+	assert.Equal(t, []string{"comment", "descr", "disabled", "email", "expires", "name", "scrambled_password"}, keys(f.posts[1].body),
+		"no password and no memberships are posted when unset; core needs a random password instead")
+	assert.Equal(t, "1", f.posts[1].body["scrambled_password"])
+	assert.NotContains(t, f.posts[0].body, "scrambled_password", "a create with a password does not scramble it")
 }
 
 func TestGroupPostsOnlyAllowlistedKeys(t *testing.T) {
@@ -248,6 +250,7 @@ func TestPasswordPostedOnlyWhenSetOrChanged(t *testing.T) {
 		uresp := runUpdate(t, r, s, &prior, &planned)
 		require.False(t, uresp.Diagnostics.HasError(), "%s: %v", st.name, uresp.Diagnostics)
 		body := f.posts[len(f.posts)-1].body
+		assert.NotContains(t, body, "scrambled_password", "%s: an update never scrambles", st.name)
 		if st.posted == nil {
 			assert.NotContains(t, body, "password", st.name)
 		} else {

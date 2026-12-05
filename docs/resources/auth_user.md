@@ -7,7 +7,7 @@ description: |-
   ~> Root-of-trust use only. Use this resource only in a configuration applied by the operator whose state automation cannot read.
   ~> Lockout guard. Before every create, update, delete and import the provider reads the firewall and refuses the user when it has scope system or uid 0, is listed in the provider's protected_users, or shares a uid with a protected user. The provider refuses every write while protected_users is not set.
   ~> Only the attributes here are written. The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are.
-  ~> Password. OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing password from the configuration does not clear it on the firewall. A user created without a password cannot log in with one.
+  ~> Password. OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing password from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password.
   ~> Writes are verified. After every write the provider reads the user back and fails when OPNsense returned different values. Only the field names are reported.
 ---
 
@@ -21,7 +21,7 @@ Local users of OPNsense (System: Access: Users). Import takes the UUID of the us
 
 ~> **Only the attributes here are written.** The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are.
 
-~> **Password.** OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password cannot log in with one.
+~> **Password.** OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password.
 
 ~> **Writes are verified.** After every write the provider reads the user back and fails when OPNsense returned different values. Only the field names are reported.
 

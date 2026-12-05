@@ -51,10 +51,12 @@ provider "opnsense" {
 
 ### Optional
 
+- `allow_core_interfaces` (Boolean) Allow `opnsense_interfaces_assignment` to change or delete the `wan`, `lan` and `wwan` assignments. Not read from the environment. Defaults to `false`.
 - `allow_insecure` (Boolean) Allow insecure TLS connections. Alternatively, can be configured using the `OPNSENSE_ALLOW_INSECURE` environment variable. Defaults to `false`.
 - `api_key` (String) The API key for a user. Alternatively, can be configured using the `OPNSENSE_API_KEY` environment variable.
 - `api_secret` (String) The API secret for a user. Alternatively, can be configured using the `OPNSENSE_API_SECRET` environment variable.
 - `max_backoff` (Number) Maximum backoff period in seconds after failed API calls. Alternatively, can be configured using the `OPNSENSE_MAX_BACKOFF` environment variable.
 - `min_backoff` (Number) Minimum backoff period in seconds after failed API calls. Alternatively, can be configured using the `OPNSENSE_MIN_BACKOFF` environment variable.
+- `protected_interfaces` (List of String) Interface keys (e.g. `opt3`) and devices (e.g. `vtnet0`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the interface that carries the provider's own API path. Not read from the environment.
 - `retries` (Number) Maximum number of retries to perform when an API request fails. Alternatively, can be configured using the `OPNSENSE_RETRIES` environment variable.
 - `uri` (String) The URI to an OPNsense host. Alternatively, can be configured using the `OPNSENSE_URI` environment variable.

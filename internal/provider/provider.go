@@ -31,6 +31,7 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/unbound"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/wireguard"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -126,11 +127,12 @@ func (p *opnsenseProvider) Schema(ctx context.Context, req provider.SchemaReques
 				ElementType:         types.StringType,
 			},
 			"protected_users": schema.SetAttribute{
-				MarkdownDescription: "Names of the users that `opnsense_auth_user` and `opnsense_auth_group` must never write: the users automation logs in with. " +
+				MarkdownDescription: "Names of the users that `opnsense_auth_user` and `opnsense_auth_group` must never write: the users automation logs in with, and the human admin accounts. " +
 					"Before every write the provider resolves them on the firewall and refuses the write to such a user, to a user sharing their uid, and to any group they are a member of. " +
-					"Those resources refuse every write while this is unset; an empty set protects no one.",
+					"Every write also fails unless each name matches exactly one live user. Those resources refuse every write while this is unset; it cannot be empty.",
 				ElementType: types.StringType,
 				Optional:    true,
+				Validators:  []validator.Set{setvalidator.SizeAtLeast(1)},
 			},
 		},
 	}

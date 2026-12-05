@@ -65,7 +65,9 @@ func groupResourceSchema() schema.Schema {
 			"~> **Root-of-trust use only.** Group privileges decide what every member may do, including the users automation logs in with. " +
 			"Use this resource only in a configuration applied by the operator whose state automation cannot read.\n\n" +
 			"~> **Lockout guard.** Before every create, update, delete and import the provider reads the firewall and refuses the group when it has scope `system`, is `admins`, " +
-			"or has a member listed in the provider's `protected_users`. The provider refuses every write while `protected_users` is not set.\n\n" +
+			"or has a member listed in the provider's `protected_users`. The provider refuses every write while `protected_users` is not set or any of its names does not match exactly one live user.\n\n" +
+			"~> **Import, then write every live value.** Unset attributes take their default, so applying a partial configuration after an import resets `description`, `privileges` and `source_networks` to empty. " +
+			"Copy the live values into the configuration before the first apply.\n\n" +
 			"~> **Members are not managed here.** Set membership on the user with `opnsense_auth_user.group_memberships`; this resource never posts the member list, so members added elsewhere stay.\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the group back and fails when OPNsense returned different values. Only the field names are reported.",
 		Version: 1,

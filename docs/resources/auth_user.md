@@ -5,9 +5,10 @@ subcategory: ""
 description: |-
   Local users of OPNsense (System: Access: Users). Import takes the UUID of the user.
   ~> Root-of-trust use only. Use this resource only in a configuration applied by the operator whose state automation cannot read.
-  ~> Lockout guard. Before every create, update, delete and import the provider reads the firewall and refuses the user when it has scope system or uid 0, is listed in the provider's protected_users, or shares a uid with a protected user. The provider refuses every write while protected_users is not set.
-  ~> Only the attributes here are written. The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are.
-  ~> Password. OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing password from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password.
+  ~> Lockout guard. Before every create, update, delete and import the provider reads the firewall and refuses the user when it has scope system or uid 0, is listed in the provider's protected_users, or shares a uid with a protected user, and refuses memberships in system groups such as admins. A protected name or a known system-group membership is also refused at plan time. The provider refuses every write while protected_users is not set or any of its names does not match exactly one live user.
+  ~> Import, then write every live value. Unset attributes take their default, so applying a partial configuration after an import resets disabled, full_name, email, comment and expires. Copy the live values into the configuration before the first apply.
+  ~> Only the attributes here are written. The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are. The shell is left out on purpose: it decides console and SSH access.
+  ~> Password. OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing password from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password. An imported account has no password in state: setting password on it, such as a human admin account, replaces the live password on the first apply.
   ~> Writes are verified. After every write the provider reads the user back and fails when OPNsense returned different values. Only the field names are reported.
 ---
 
@@ -17,11 +18,13 @@ Local users of OPNsense (System: Access: Users). Import takes the UUID of the us
 
 ~> **Root-of-trust use only.** Use this resource only in a configuration applied by the operator whose state automation cannot read.
 
-~> **Lockout guard.** Before every create, update, delete and import the provider reads the firewall and refuses the user when it has scope `system` or uid 0, is listed in the provider's `protected_users`, or shares a uid with a protected user. The provider refuses every write while `protected_users` is not set.
+~> **Lockout guard.** Before every create, update, delete and import the provider reads the firewall and refuses the user when it has scope `system` or uid 0, is listed in the provider's `protected_users`, or shares a uid with a protected user, and refuses memberships in system groups such as `admins`. A protected name or a known system-group membership is also refused at plan time. The provider refuses every write while `protected_users` is not set or any of its names does not match exactly one live user.
 
-~> **Only the attributes here are written.** The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are.
+~> **Import, then write every live value.** Unset attributes take their default, so applying a partial configuration after an import resets `disabled`, `full_name`, `email`, `comment` and `expires`. Copy the live values into the configuration before the first apply.
 
-~> **Password.** OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password.
+~> **Only the attributes here are written.** The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are. The shell is left out on purpose: it decides console and SSH access.
+
+~> **Password.** OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password. An imported account has no `password` in state: setting `password` on it, such as a human admin account, replaces the live password on the first apply.
 
 ~> **Writes are verified.** After every write the provider reads the user back and fails when OPNsense returned different values. Only the field names are reported.
 
@@ -49,7 +52,7 @@ resource "opnsense_auth_user" "exporter" {
 - `email` (String) E-mail address of the user. Defaults to `""`.
 - `expires` (String) Expiry date as `MM/DD/YYYY`; the account is disabled after it. Defaults to `""`.
 - `full_name` (String) Full name of the user. Defaults to `""`.
-- `group_memberships` (Set of String) Group IDs (`opnsense_auth_group.<name>.gid`) the user belongs to. Unset leaves the user's memberships as they are and the provider never posts them; an empty set removes the user from every group. Changing it adds or removes only this user.
+- `group_memberships` (Set of String) Group IDs (`opnsense_auth_group.<name>.gid`) the user belongs to. Unset leaves the user's memberships as they are and the provider never posts them; an empty set removes the user from every group. Changing it adds or removes only this user. System groups such as `admins` (gid 1999) are refused: admin membership stays manual.
 - `password` (String, Sensitive) Password. Sensitive and stored in state; see the note on this resource: it is never read back, and removing it does not clear it.
 
 ### Read-Only

@@ -74,6 +74,12 @@ func newFake(t *testing.T) (*fakeCore, *api.Client, opnsense.Client) {
 				rows = append(rows, map[string]string{"uuid": uuid, "uid": u["uid"], "name": u["name"], "scope": u["scope"], "otp_seed": "never-read"})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"rows": rows, "rowCount": len(rows)})
+		case kind == "group" && action == "search":
+			var rows []map[string]string
+			for uuid, g := range f.groups {
+				rows = append(rows, map[string]string{"uuid": uuid, "gid": g["gid"], "name": g["name"], "scope": g["scope"]})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"rows": rows, "rowCount": len(rows)})
 		case action == "get":
 			rec, ok := store[id]
 			if !ok {

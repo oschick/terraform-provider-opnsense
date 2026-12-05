@@ -25,7 +25,7 @@ func accController(t *testing.T) *libauth.Controller {
 	})}
 }
 
-// accNoLeftovers fails when any iac-acc-* user is left; groups are checked by the test that made them.
+// accNoLeftovers fails when any iac-acc-* user the configuration made is left; groups are checked by the test that made them.
 func accNoLeftovers(t *testing.T) resource.TestCheckFunc {
 	return func(*terraform.State) error {
 		res, err := accController(t).UserSearch(context.Background())
@@ -33,7 +33,8 @@ func accNoLeftovers(t *testing.T) resource.TestCheckFunc {
 			return err
 		}
 		for _, row := range res.Rows {
-			if strings.HasPrefix(row.Name, "iac-acc-") {
+			// iac-acc-protected belongs to the test, which deletes it in t.Cleanup.
+			if strings.HasPrefix(row.Name, "iac-acc-") && row.Name != "iac-acc-protected" {
 				return fmt.Errorf("user %s left behind", row.Name)
 			}
 		}
@@ -58,10 +59,29 @@ provider "opnsense" {
 }
 `
 
+// accProtectedUser creates the disabled user iac-acc-protected that
+// accProvider protects; protected names must resolve to a live user.
+func accProtectedUser(t *testing.T, groups ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	c := accController(t)
+	member := api.SelectedMapList(groups)
+	id, err := c.AddUser(ctx, &libauth.User{Name: "iac-acc-protected", Disabled: "1", ScrambledPassword: "1", GroupMemberships: &member})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.DeleteUser(ctx, id) })
+	return id
+}
+
 func TestAccAuthGroupAndUser(t *testing.T) {
+	if os.Getenv("TF_ACC") == "" {
+		t.Skip("set TF_ACC to run acceptance tests")
+	}
+	acctest.AccPreCheck(t)
+	accProtectedUser(t)
 	var groupID string
 	resource.Test(t, resource.TestCase{
-		PreCheck:                 func() { acctest.AccPreCheck(t) },
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		CheckDestroy:             resource.ComposeTestCheckFunc(accNoLeftovers(t), accGroupGone(t, &groupID)),
 		Steps: []resource.TestStep{
@@ -96,7 +116,10 @@ resource "opnsense_auth_user" "nopw" {
 					resource.TestCheckResourceAttr("opnsense_auth_user.u", "disabled", "false"),
 					resource.TestCheckResourceAttr("opnsense_auth_user.u", "expires", "12/31/2030"),
 					resource.TestCheckResourceAttrPair("opnsense_auth_user.u", "group_memberships.0", "opnsense_auth_group.g", "gid"),
-					func(s *terraform.State) error { groupID = s.RootModule().Resources["opnsense_auth_group.g"].Primary.ID; return nil },
+					func(s *terraform.State) error {
+						groupID = s.RootModule().Resources["opnsense_auth_group.g"].Primary.ID
+						return nil
+					},
 				),
 			},
 			{ResourceName: "opnsense_auth_group.g", ImportState: true, ImportStateVerify: true},
@@ -191,12 +214,7 @@ func TestAccAuthGuardRefusesImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := api.SelectedMapList{ident.GroupId}
-	uid, err := c.AddUser(ctx, &libauth.User{Name: "iac-acc-protected", Disabled: "1", ScrambledPassword: "1", GroupMemberships: &member})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = c.DeleteUser(ctx, uid) })
+	uid := accProtectedUser(t, ident.GroupId)
 
 	res, err := c.UserSearch(ctx)
 	if err != nil {
@@ -230,6 +248,23 @@ resource "opnsense_auth_group" "g" {
 			step("opnsense_auth_group.g", adminsID, `group "admins" has scope system`),
 			step("opnsense_auth_user.u", uid, `user "iac-acc-protected" is in protected_users`),
 			step("opnsense_auth_group.g", gid, `group "iac-acc-protgrp" has protected members: iac-acc-protected`),
+			{
+				Config: accProvider + `
+resource "opnsense_auth_user" "u" {
+  name              = "iac-acc-admin"
+  group_memberships = ["1999"]
+}`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`gid 1999 \(admins\)`),
+			},
+			{
+				Config: accProvider + `
+resource "opnsense_auth_user" "u" {
+  name = "iac-acc-protected"
+}`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`is in protected_users`),
+			},
 		},
 	})
 }

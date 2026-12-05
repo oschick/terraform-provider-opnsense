@@ -20,12 +20,18 @@ import (
 //   - the users named in the provider's protected_users, any user sharing a
 //     uid with one of them, and a planned user name that is protected;
 //   - any group one of the protected users is a member of, so its privileges
-//     and source networks cannot be narrowed under them.
+//     and source networks cannot be narrowed under them;
+//   - a user membership in a system-scope group (admins, gid 1999): admin
+//     membership stays manual.
 //
 // Protected users are resolved by name on every write, so an import by UUID
-// or a rename on the firewall cannot slip past the guard.
+// or a rename on the firewall cannot slip past the guard. Every write fails
+// unless each protected name resolves to exactly one live user.
 
-const adminsGroup = "admins"
+const (
+	adminsGroup = "admins"
+	adminsGID   = "1999"
+)
 
 var errGone = errors.New("object not found")
 
@@ -66,34 +72,75 @@ func newGuard(c *api.Client, ctl *auth.Controller) (*guard, error) {
 	return &guard{ctl: ctl, protected: protected}, nil
 }
 
-// users lists every user and the uids of the protected ones.
+// users lists every user and the uids of the protected ones. It fails unless
+// every protected name resolves to exactly one live user with a uid.
 func (g *guard) users(ctx context.Context) ([]auth.UserSearchRow, map[string]string, error) {
 	res, err := g.ctl.UserSearch(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lockout guard: listing users: %w", err)
 	}
 	uids := map[string]string{} // uid -> protected user name
+	found := map[string]int{}
 	for _, row := range res.Rows {
 		if g.protected[row.Name] && row.UserId != "" {
 			uids[row.UserId] = row.Name
+			found[row.Name]++
 		}
+	}
+	var bad []string
+	for name := range g.protected {
+		if found[name] != 1 {
+			bad = append(bad, fmt.Sprintf("%q (%d live users)", name, found[name]))
+		}
+	}
+	if len(bad) > 0 {
+		sort.Strings(bad)
+		return nil, nil, fmt.Errorf("lockout guard: protected_users must each name exactly one live user: %s; refusing every write", strings.Join(bad, ", "))
 	}
 	return res.Rows, uids, nil
 }
 
+// checkMemberships refuses group IDs of system-scope groups, resolved live.
+func (g *guard) checkMemberships(ctx context.Context, gids []string) error {
+	if len(gids) == 0 {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, gid := range gids {
+		if gid == adminsGID {
+			return refuse("group_memberships has gid %s (admins); admin membership is manual", gid)
+		}
+		want[gid] = true
+	}
+	res, err := g.ctl.GroupSearch(ctx)
+	if err != nil {
+		return fmt.Errorf("lockout guard: listing groups: %w", err)
+	}
+	for _, row := range res.Rows {
+		if want[row.GroupId] && (row.Scope == "system" || row.Name == adminsGroup) {
+			return refuse("group_memberships has gid %s (%s, scope %s); system group membership is manual", row.GroupId, row.Name, row.Scope)
+		}
+	}
+	return nil
+}
+
 // checkUser guards a write to the user with UUID id ("" for a create) that
-// will carry the name planned ("" when the write keeps no name, i.e. delete
-// and import). It returns errGone when id does not exist.
-func (g *guard) checkUser(ctx context.Context, id, planned string) error {
+// will carry the name planned and the group IDs gids ("" and nil when the
+// write posts neither, i.e. delete and import). It returns errGone when id
+// does not exist.
+func (g *guard) checkUser(ctx context.Context, id, planned string, gids []string) error {
 	if g.protected[planned] {
 		return refuse("user %q is in protected_users", planned)
-	}
-	if id == "" {
-		return nil
 	}
 	rows, protectedUIDs, err := g.users(ctx)
 	if err != nil {
 		return err
+	}
+	if err := g.checkMemberships(ctx, gids); err != nil {
+		return err
+	}
+	if id == "" {
+		return nil
 	}
 	for _, row := range rows {
 		if row.Id != id {
@@ -120,6 +167,10 @@ func (g *guard) checkGroup(ctx context.Context, id, planned string) error {
 	if planned == adminsGroup {
 		return refuse("group %q is the administrators group", planned)
 	}
+	_, protectedUIDs, err := g.users(ctx)
+	if err != nil {
+		return err
+	}
 	if id == "" {
 		return nil
 	}
@@ -136,10 +187,6 @@ func (g *guard) checkGroup(ctx context.Context, id, planned string) error {
 		return refuse("group %q has scope system", live.Name)
 	case live.Name == adminsGroup:
 		return refuse("group %q is the administrators group", live.Name)
-	}
-	_, protectedUIDs, err := g.users(ctx)
-	if err != nil {
-		return err
 	}
 	var members []string
 	for _, uid := range live.Member {

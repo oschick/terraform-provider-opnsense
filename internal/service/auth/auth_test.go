@@ -6,6 +6,7 @@ import (
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -538,11 +539,21 @@ func TestWritesRefusedWithoutProtectedUsers(t *testing.T) {
 
 	um := userMinimal()
 	gm := groupModel()
+	uprior := userMinimal()
+	uprior.Name, uprior.Id = types.StringValue("alice"), types.StringValue(uAlice)
+	uplanned := uprior
+	uplanned.Comment = types.StringValue("x")
+	gprior := groupResourceModel{Name: types.StringValue("team"), Description: types.StringValue(""), Privileges: set(), SourceNetworks: set(),
+		Gid: types.StringValue("2013"), Id: types.StringValue(gTeam)}
+	gplanned := gprior
+	gplanned.Description = types.StringValue("x")
 	diags := []interface {
 		HasError() bool
 	}{
 		runCreate(t, u, userResourceSchema(), &um).Diagnostics,
 		runCreate(t, g, groupResourceSchema(), &gm).Diagnostics,
+		runUpdate(t, u, userResourceSchema(), &uprior, &uplanned).Diagnostics,
+		runUpdate(t, g, groupResourceSchema(), &gprior, &gplanned).Diagnostics,
 		runDelete(t, u, userResourceSchema(), uAlice).Diagnostics,
 		runDelete(t, g, groupResourceSchema(), gTeam).Diagnostics,
 		runImport(t, u, userResourceSchema(), uAlice).Diagnostics,
@@ -552,6 +563,100 @@ func TestWritesRefusedWithoutProtectedUsers(t *testing.T) {
 		assert.True(t, d.HasError(), "operation %d", i)
 	}
 	assert.Empty(t, f.writes())
+}
+
+func TestUnresolvableProtectedNameRefusesEveryWrite(t *testing.T) {
+	for name, protected := range map[string][]string{
+		"name with no live user":     {"homelab-infra-deploy", "ghost"},
+		"name of a user without uid": {"homelab-infra-deploy", "nouid"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, client := seeded(t)
+			f.users["00000000-0000-4000-8000-0000000000a9"] = map[string]string{"name": "nouid", "uid": "", "scope": "user"}
+			SetProtectedUsers(apiOf(t, client), protected)
+			u, g := newUser(t, client), newGroup(t, client)
+			um, gm := userMinimal(), groupModel()
+			uprior := userMinimal()
+			uprior.Name, uprior.Id = types.StringValue("alice"), types.StringValue(uAlice)
+			uplanned := uprior
+			uplanned.Comment = types.StringValue("x")
+			for op, d := range map[string]interface {
+				HasError() bool
+				Errors() diag.Diagnostics
+			}{
+				"create user":  runCreate(t, u, userResourceSchema(), &um).Diagnostics,
+				"create group": runCreate(t, g, groupResourceSchema(), &gm).Diagnostics,
+				"update user":  runUpdate(t, u, userResourceSchema(), &uprior, &uplanned).Diagnostics,
+				"delete user":  runDelete(t, u, userResourceSchema(), uAlice).Diagnostics,
+				"delete group": runDelete(t, g, groupResourceSchema(), gTeam).Diagnostics,
+				"import user":  runImport(t, u, userResourceSchema(), uAlice).Diagnostics,
+				"import group": runImport(t, g, groupResourceSchema(), gTeam).Diagnostics,
+			} {
+				require.True(t, d.HasError(), op)
+				assert.Contains(t, d.Errors()[0].Detail(), "must each name exactly one live user", op)
+			}
+			assert.Empty(t, f.writes())
+		})
+	}
+}
+
+func TestSystemGroupMembershipRefused(t *testing.T) {
+	for name, tt := range map[string]struct{ gid, want string }{
+		"admins by gid":            {"1999", "gid 1999 (admins)"},
+		"scope system, live":       {"0", "gid 0 (wheel, scope system)"},
+		"named admins, scope user": {"2012", "gid 2012 (admins, scope user)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, client := seeded(t)
+			r, s := newUser(t, client), userResourceSchema()
+			m := userMinimal()
+			m.GroupMemberships = set("2011", tt.gid)
+			resp := runCreate(t, r, s, &m)
+			require.True(t, resp.Diagnostics.HasError())
+			assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), tt.want)
+
+			prior := userMinimal()
+			prior.Name, prior.Id = types.StringValue("alice"), types.StringValue(uAlice)
+			planned := prior
+			planned.GroupMemberships = set(tt.gid)
+			uresp := runUpdate(t, r, s, &prior, &planned)
+			require.True(t, uresp.Diagnostics.HasError())
+			assert.Contains(t, uresp.Diagnostics.Errors()[0].Detail(), tt.want)
+			assert.Empty(t, f.writes())
+
+			presp := runModifyPlan(t, r, s, &m)
+			require.True(t, presp.Diagnostics.HasError(), "refused at plan time")
+			assert.Contains(t, presp.Diagnostics.Errors()[0].Detail(), tt.want)
+		})
+	}
+}
+
+func TestModifyPlanRefusesProtectedName(t *testing.T) {
+	f, client := seeded(t)
+	r, s := newUser(t, client), userResourceSchema()
+	m := userMinimal()
+	m.Name = types.StringValue("homelab-infra-deploy")
+	resp := runModifyPlan(t, r, s, &m)
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), `user "homelab-infra-deploy" is in protected_users`)
+
+	ok := userMinimal()
+	ok.GroupMemberships = set("2011")
+	require.False(t, runModifyPlan(t, r, s, &ok).Diagnostics.HasError())
+	unknown := userMinimal()
+	unknown.Name = types.StringUnknown()
+	unknown.GroupMemberships = types.SetUnknown(types.StringType)
+	require.False(t, runModifyPlan(t, r, s, &unknown).Diagnostics.HasError(), "unknown values are left to the live guard")
+	assert.Empty(t, f.writes())
+}
+
+func runModifyPlan[M any](t *testing.T, r resource.ResourceWithModifyPlan, s schema.Schema, planned *M) *resource.ModifyPlanResponse {
+	t.Helper()
+	plan := tfsdk.Plan{Schema: s}
+	require.False(t, plan.Set(context.Background(), planned).HasError())
+	resp := &resource.ModifyPlanResponse{Plan: plan}
+	r.ModifyPlan(context.Background(), resource.ModifyPlanRequest{Plan: plan, State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(context.Background()), nil)}}, resp)
+	return resp
 }
 
 func TestProtectedUsersArePerClient(t *testing.T) {

@@ -28,6 +28,7 @@ import (
 var _ resource.Resource = &userResource{}
 var _ resource.ResourceWithConfigure = &userResource{}
 var _ resource.ResourceWithImportState = &userResource{}
+var _ resource.ResourceWithModifyPlan = &userResource{}
 
 type userResource struct {
 	base
@@ -77,10 +78,13 @@ func userResourceSchema() schema.Schema {
 		MarkdownDescription: "Local users of OPNsense (System: Access: Users). Import takes the UUID of the user.\n\n" +
 			"~> **Root-of-trust use only.** Use this resource only in a configuration applied by the operator whose state automation cannot read.\n\n" +
 			"~> **Lockout guard.** Before every create, update, delete and import the provider reads the firewall and refuses the user when it has scope `system` or uid 0, " +
-			"is listed in the provider's `protected_users`, or shares a uid with a protected user. The provider refuses every write while `protected_users` is not set.\n\n" +
-			"~> **Only the attributes here are written.** The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are.\n\n" +
+			"is listed in the provider's `protected_users`, or shares a uid with a protected user, and refuses memberships in system groups such as `admins`. A protected name or a known system-group membership is also refused at plan time. " +
+			"The provider refuses every write while `protected_users` is not set or any of its names does not match exactly one live user.\n\n" +
+			"~> **Import, then write every live value.** Unset attributes take their default, so applying a partial configuration after an import resets `disabled`, `full_name`, `email`, `comment` and `expires`. " +
+			"Copy the live values into the configuration before the first apply.\n\n" +
+			"~> **Only the attributes here are written.** The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are. The shell is left out on purpose: it decides console and SSH access.\n\n" +
 			"~> **Password.** OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. " +
-			"Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password.\n\n" +
+			"Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password. An imported account has no `password` in state: setting `password` on it, such as a human admin account, replaces the live password on the first apply.\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the user back and fails when OPNsense returned different values. Only the field names are reported.",
 		Version: 1,
 		Attributes: map[string]schema.Attribute{
@@ -101,7 +105,7 @@ func userResourceSchema() schema.Schema {
 			"expires":   expires,
 			"group_memberships": schema.SetAttribute{
 				MarkdownDescription: "Group IDs (`opnsense_auth_group.<name>.gid`) the user belongs to. Unset leaves the user's memberships as they are and the provider never posts them; " +
-					"an empty set removes the user from every group. Changing it adds or removes only this user.",
+					"an empty set removes the user from every group. Changing it adds or removes only this user. System groups such as `admins` (gid 1999) are refused: admin membership stays manual.",
 				ElementType: types.StringType,
 				Optional:    true,
 				Validators: []validator.Set{setvalidator.ValueStringsAre(
@@ -164,6 +168,39 @@ func convertUserStructToSchema(d *auth.User, id string, memberships bool) *userR
 	return m
 }
 
+// plannedGIDs returns the group IDs a write posts: nil when memberships are unmanaged or unknown.
+func plannedGIDs(d *userResourceModel) []string {
+	if d.GroupMemberships.IsNull() || d.GroupMemberships.IsUnknown() {
+		return nil
+	}
+	return tools.SetToStringSlice(d.GroupMemberships)
+}
+
+// ModifyPlan refuses at plan time what the live guard would refuse at apply:
+// a protected name, and a known membership in a system-scope group.
+func (r *userResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() || r.client == nil {
+		return // destroy, or the provider is not configured yet
+	}
+	var data userResourceModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	g, err := r.guard()
+	if err != nil {
+		resp.Diagnostics.AddError("Lockout guard", err.Error())
+		return
+	}
+	if !data.Name.IsUnknown() && g.protected[data.Name.ValueString()] {
+		resp.Diagnostics.AddAttributeError(path.Root("name"), "Lockout guard",
+			refuse("user %q is in protected_users", data.Name.ValueString()).Error())
+	}
+	if err := g.checkMemberships(ctx, plannedGIDs(&data)); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("group_memberships"), "Lockout guard", err.Error())
+	}
+}
+
 // passwordToSend returns the password for an update: the planned value when it
 // differs from the prior state, otherwise "" so core keeps the stored one.
 func passwordToSend(plan, prior types.String) string {
@@ -198,7 +235,7 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 
 	g, err := r.guard()
 	if err == nil {
-		err = g.checkUser(ctx, "", data.Name.ValueString())
+		err = g.checkUser(ctx, "", data.Name.ValueString(), plannedGIDs(&data))
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to create user", err.Error())
@@ -264,7 +301,7 @@ func (r *userResource) Update(ctx context.Context, req resource.UpdateRequest, r
 
 	g, err := r.guard()
 	if err == nil {
-		err = g.checkUser(ctx, id, data.Name.ValueString())
+		err = g.checkUser(ctx, id, data.Name.ValueString(), plannedGIDs(&data))
 	}
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to update user", err.Error())
@@ -294,7 +331,7 @@ func (r *userResource) Delete(ctx context.Context, req resource.DeleteRequest, r
 
 	g, err := r.guard()
 	if err == nil {
-		err = g.checkUser(ctx, id.ValueString(), "")
+		err = g.checkUser(ctx, id.ValueString(), "", nil)
 	}
 	if errors.Is(err, errGone) {
 		return
@@ -318,5 +355,5 @@ func (r *userResource) ImportState(ctx context.Context, req resource.ImportState
 		resp.Diagnostics.AddError("Import refused", err.Error())
 		return
 	}
-	importChecked(ctx, "user", req, resp, func(id string) error { return g.checkUser(ctx, id, "") })
+	importChecked(ctx, "user", req, resp, func(id string) error { return g.checkUser(ctx, id, "", nil) })
 }

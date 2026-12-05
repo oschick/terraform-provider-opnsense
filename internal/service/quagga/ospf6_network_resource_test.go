@@ -8,6 +8,7 @@ import (
 )
 
 func TestAccQuaggaOSPF6NetworkResource(t *testing.T) {
+	t.Skip("needs an OSPFv3 area resource, which the fork does not have; area is a model relation on 26.7")
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { acctest.AccPreCheck(t) },
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,

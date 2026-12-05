@@ -57,6 +57,6 @@ provider "opnsense" {
 - `api_secret` (String) The API secret for a user. Alternatively, can be configured using the `OPNSENSE_API_SECRET` environment variable.
 - `max_backoff` (Number) Maximum backoff period in seconds after failed API calls. Alternatively, can be configured using the `OPNSENSE_MAX_BACKOFF` environment variable.
 - `min_backoff` (Number) Minimum backoff period in seconds after failed API calls. Alternatively, can be configured using the `OPNSENSE_MIN_BACKOFF` environment variable.
-- `protected_interfaces` (List of String) Interface keys (e.g. `opt3`) and devices (e.g. `vtnet0`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the interface that carries the provider's own API path. Not read from the environment.
+- `protected_interfaces` (List of String) Interface keys (`wan`, `lan`, `wwan`, `optN`) and device names (e.g. `vtnet0`, `vlan0.20`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the key of the interface that carries the provider's own API path, its device, and that device's parent (trunk) device. Any other form of entry is rejected, and an entry that matches no live interface or device gives a warning. Not read from the environment.
 - `retries` (Number) Maximum number of retries to perform when an API request fails. Alternatively, can be configured using the `OPNSENSE_RETRIES` environment variable.
 - `uri` (String) The URI to an OPNsense host. Alternatively, can be configured using the `OPNSENSE_URI` environment variable.

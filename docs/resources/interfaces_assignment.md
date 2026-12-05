@@ -4,10 +4,11 @@ page_title: "opnsense_interfaces_assignment Resource - terraform-provider-opnsen
 subcategory: ""
 description: |-
   Assigns a device to an interface (Interfaces: Assignments) and sets its IPv4 and IPv6 configuration, through the interface assignment API of OPNsense 26.7 and later.
-  Every write is applied at once: OPNsense resets and reconfigures only the changed interface, then restarts the DHCP and router-advertisement services, reconfigures dnsmasq, Unbound and gateway monitoring, and reloads the firewall filter. Other interfaces are not reset.
-  ~> Lockout guard. The wan, lan and wwan assignments can be imported and read, but changing or deleting them needs allow_core_interfaces = true on the provider. Any interface whose key or device is listed in the provider's protected_interfaces is refused for every operation, including import and refresh. List the interface that carries the provider's own API path there.
-  ~> Pending changes. OPNsense queues assignment changes until they are applied, and one apply activates all of them. A write is refused while changes made elsewhere (for example in the web UI) are still pending, so it never activates them.
-  ~> Deleting unassigns the interface: OPNsense deletes the firewall and NAT rules that use only this interface and removes it from the others. It is refused while lock is set, and while the interface is a member of an interface group, bridge, GRE or GIF tunnel.
+  ~> Lockout guard. The wan, lan and wwan assignments can be imported and read, but changing or deleting them needs allow_core_interfaces = true on the provider. Any interface whose key or device is listed in the provider's protected_interfaces is refused for every operation, including import and refresh. List there the key of the interface that carries the provider's own API path, its device, and the parent (trunk) device of that device. Before every write the provider reads the live assignment and checks its key and device again, so a stale plan or -refresh=false can't bypass the guard.
+  ~> Applying a change resets and reconfigures only the changed interface, but it also has effects beyond it: gateway monitoring (dpinger) restarts, which can trigger a gateway-group failover; the DHCP and router-advertisement services and dnsmasq restart; Unbound restarts, a brief DNS outage for every network it serves; IPsec, OpenVPN and dynamic DNS are reconfigured for the interface; and the firewall filter reloads. Changes to description or lock alone are saved without an apply.
+  ~> Queued changes. OPNsense queues assignment changes, and one apply activates everything queued. As a best effort, a write is refused while anything is queued already. After its own write the provider looks at the queue again and applies only when the queue holds nothing but this interface; if saving queued other interfaces as well, it stops without applying and names them. A gap between the check and the write remains when other clients write at the same time.
+  -> Recovery after a failed or refused apply. The change stays queued, and refresh reports an error for an interface with a queued change instead of showing it as clean. Open Interfaces: Assignments in the web UI, review the queued changes, and revert them (or apply them once they are understood), then run the plan again. If an apply cut access, restore the previous configuration with the console menu's backup restore, or from System: Configuration: History once the web UI is reachable.
+  ~> Deleting unassigns the interface: OPNsense deletes the firewall and NAT rules that use only this interface and removes it from the others. It is refused while lock is set (the default), and while the interface is a member of an interface group, bridge, GRE or GIF tunnel.
   -> Settings not covered here (DHCP client options, MTU, MAC address, hardware offloading, blocking of private and bogon networks) keep their values on update and take OPNsense's defaults on create. Applying an update drops legacy advanced DHCP client overrides, as the web UI does.
 ---
 
@@ -15,13 +16,15 @@ description: |-
 
 Assigns a device to an interface (Interfaces: Assignments) and sets its IPv4 and IPv6 configuration, through the interface assignment API of OPNsense 26.7 and later.
 
-Every write is applied at once: OPNsense resets and reconfigures only the changed interface, then restarts the DHCP and router-advertisement services, reconfigures dnsmasq, Unbound and gateway monitoring, and reloads the firewall filter. Other interfaces are not reset.
+~> **Lockout guard.** The `wan`, `lan` and `wwan` assignments can be imported and read, but changing or deleting them needs `allow_core_interfaces = true` on the provider. Any interface whose key or device is listed in the provider's `protected_interfaces` is refused for every operation, including import and refresh. List there the key of the interface that carries the provider's own API path, its device, and the parent (trunk) device of that device. Before every write the provider reads the live assignment and checks its key and device again, so a stale plan or `-refresh=false` can't bypass the guard.
 
-~> **Lockout guard.** The `wan`, `lan` and `wwan` assignments can be imported and read, but changing or deleting them needs `allow_core_interfaces = true` on the provider. Any interface whose key or device is listed in the provider's `protected_interfaces` is refused for every operation, including import and refresh. List the interface that carries the provider's own API path there.
+~> **Applying a change** resets and reconfigures only the changed interface, but it also has effects beyond it: gateway monitoring (dpinger) restarts, which can trigger a gateway-group failover; the DHCP and router-advertisement services and dnsmasq restart; Unbound restarts, a brief DNS outage for every network it serves; IPsec, OpenVPN and dynamic DNS are reconfigured for the interface; and the firewall filter reloads. Changes to `description` or `lock` alone are saved without an apply.
 
-~> **Pending changes.** OPNsense queues assignment changes until they are applied, and one apply activates all of them. A write is refused while changes made elsewhere (for example in the web UI) are still pending, so it never activates them.
+~> **Queued changes.** OPNsense queues assignment changes, and one apply activates everything queued. As a best effort, a write is refused while anything is queued already. After its own write the provider looks at the queue again and applies only when the queue holds nothing but this interface; if saving queued other interfaces as well, it stops without applying and names them. A gap between the check and the write remains when other clients write at the same time.
 
-~> **Deleting** unassigns the interface: OPNsense deletes the firewall and NAT rules that use only this interface and removes it from the others. It is refused while `lock` is set, and while the interface is a member of an interface group, bridge, GRE or GIF tunnel.
+-> **Recovery after a failed or refused apply.** The change stays queued, and refresh reports an error for an interface with a queued change instead of showing it as clean. Open Interfaces: Assignments in the web UI, review the queued changes, and revert them (or apply them once they are understood), then run the plan again. If an apply cut access, restore the previous configuration with the console menu's backup restore, or from System: Configuration: History once the web UI is reachable.
+
+~> **Deleting** unassigns the interface: OPNsense deletes the firewall and NAT rules that use only this interface and removes it from the others. It is refused while `lock` is set (the default), and while the interface is a member of an interface group, bridge, GRE or GIF tunnel.
 
 -> Settings not covered here (DHCP client options, MTU, MAC address, hardware offloading, blocking of private and bogon networks) keep their values on update and take OPNsense's defaults on create. Applying an update drops legacy advanced DHCP client overrides, as the web UI does.
 
@@ -29,7 +32,8 @@ Every write is applied at once: OPNsense resets and reconfigures only the change
 
 ```terraform
 provider "opnsense" {
-  # Never let this resource touch the interface that carries the API path.
+  # Never let this resource touch the interface that carries the API path:
+  # its key, its device and the device's parent trunk.
   protected_interfaces = ["wan", "igb0"]
 }
 
@@ -46,6 +50,8 @@ resource "opnsense_interfaces_assignment" "guest" {
   enabled      = true
   ipv4_type    = "staticv4"
   ipv4_address = "192.0.2.1/24"
+  # Locked by default, like in the web UI; set false before a destroy.
+  lock = false
 }
 ```
 
@@ -65,10 +71,10 @@ resource "opnsense_interfaces_assignment" "guest" {
 - `ipv4_type` (String) IPv4 configuration type. One of `""` (none), `staticv4`, `dhcp`, `pppoe`, `ppp`, `pptp`, `l2tp`; the point-to-point types need a matching PPP device. Defaults to `""`.
 - `ipv6_address` (String) Static IPv6 address with prefix length, e.g. `2001:db8::1/64`. Required with `ipv6_type = "staticv6"`, not allowed otherwise. Defaults to `""`.
 - `ipv6_gateway` (String) Name of the IPv6 upstream gateway for a static configuration; it must belong to this interface. Defaults to `""`.
-- `ipv6_track_interface` (String) Parent interface key whose delegated prefix is used, for `ipv6_type` `idassoc6` or `track6` only. Defaults to `""`.
-- `ipv6_track_prefix_id` (String) Prefix ID within the delegated prefix, for `idassoc6` or `track6`, as a lowercase hex number without leading zeros, e.g. `0x0` or `0x1f`; `""` means unset. Defaults to `""`.
+- `ipv6_track_interface` (String) Parent interface key whose delegated prefix is used, for `ipv6_type` `idassoc6` or `track6` only. A core (`wan`, `lan`, `wwan`) or protected interface needs `allow_core_interfaces = true`, since applying can restart its DHCPv6 client. Defaults to `""`.
+- `ipv6_track_prefix_id` (String) Prefix ID within the delegated prefix, for `idassoc6` or `track6`, as a lowercase hex number of at most 16 digits without leading zeros, e.g. `0x0` or `0x1f`; `""` means unset. Defaults to `""`.
 - `ipv6_type` (String) IPv6 configuration type. One of `""` (none), `staticv6`, `dhcp6`, `linklocal`, `slaac`, `6rd`, `6to4`, `idassoc6`, `track6`, `pppoev6`. Defaults to `""`.
-- `lock` (Boolean) Prevent removal of the interface. Deleting the resource is refused while it is set. Defaults to `false`.
+- `lock` (Boolean) Prevent removal of the interface, as in the web UI. Deleting the resource is refused while it is set, so apply `lock = false` before a destroy. Defaults to `true`, core's default.
 
 ### Read-Only
 

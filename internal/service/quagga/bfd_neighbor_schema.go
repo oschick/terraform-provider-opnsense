@@ -16,15 +16,15 @@ import (
 
 // bfdNeighborResourceModel describes the resource data model.
 type bfdNeighborResourceModel struct {
-	Enabled          types.Bool   `tfsdk:"enabled"`
-	Description      types.String `tfsdk:"description"`
-	Address          types.String `tfsdk:"address"`
-	MultiHop         types.Bool   `tfsdk:"multi_hop"`
-	LocalAddress     types.String `tfsdk:"local_address"`
-	InterfaceName    types.String `tfsdk:"interface_name"`
-	DetectMultiplier types.Int64  `tfsdk:"detect_multiplier"`
-	ReceiveInterval  types.Int64  `tfsdk:"receive_interval"`
-	TransmitInterval types.Int64  `tfsdk:"transmit_interval"`
+	Enabled           types.Bool   `tfsdk:"enabled"`
+	Description       types.String `tfsdk:"description"`
+	Address           types.String `tfsdk:"address"`
+	MultiHop          types.Bool   `tfsdk:"multi_hop"`
+	LocalAddress      types.String `tfsdk:"local_address"`
+	InterfaceName     types.String `tfsdk:"interface_name"`
+	DetectMultiplier  types.Int64  `tfsdk:"detect_multiplier"`
+	ReceiveInterval   types.Int64  `tfsdk:"receive_interval"`
+	TransmitInterval  types.Int64  `tfsdk:"transmit_interval"`
 
 	Id types.String `tfsdk:"id"`
 }

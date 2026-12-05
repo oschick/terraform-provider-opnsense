@@ -29,6 +29,8 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/unbound"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/wireguard"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -60,6 +62,9 @@ type OPNsenseProviderModel struct {
 	MaxBackoff    types.Int64  `tfsdk:"max_backoff"`
 	MinBackoff    types.Int64  `tfsdk:"min_backoff"`
 	MaxRetries    types.Int64  `tfsdk:"retries"`
+
+	AllowCoreInterfaces types.Bool `tfsdk:"allow_core_interfaces"`
+	ProtectedInterfaces types.List `tfsdk:"protected_interfaces"`
 }
 
 func (p *opnsenseProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -108,6 +113,18 @@ func (p *opnsenseProvider) Schema(ctx context.Context, req provider.SchemaReques
 				Optional:            true,
 				Validators: []validator.Int64{
 					int64validator.Between(1, 2147483647), // Since we convert the int64 to an int(32), set an upper bound.
+				},
+			},
+			"allow_core_interfaces": schema.BoolAttribute{
+				MarkdownDescription: "Allow `opnsense_interfaces_assignment` to change or delete the `wan`, `lan` and `wwan` assignments. Not read from the environment. Defaults to `false`.",
+				Optional:            true,
+			},
+			"protected_interfaces": schema.ListAttribute{
+				MarkdownDescription: "Interface keys (e.g. `opt3`) and devices (e.g. `vtnet0`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the interface that carries the provider's own API path. Not read from the environment.",
+				Optional:            true,
+				ElementType:         types.StringType,
+				Validators: []validator.List{
+					listvalidator.ValueStringsAre(stringvalidator.LengthAtLeast(1)),
 				},
 			},
 		},
@@ -185,6 +202,19 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 			"The provider cannot create the OPNsense API client as there is an unknown configuration value for retries. "+
 				"Either target apply the source of the value first, set the value statically in the configuration, or use the OPNSENSE_RETRIES environment variable.",
 		)
+	}
+
+	if data.AllowCoreInterfaces.IsUnknown() || data.ProtectedInterfaces.IsUnknown() {
+		resp.Diagnostics.AddError(
+			"Unknown OPNsense interface guard",
+			"The provider cannot configure the interface assignment guard as allow_core_interfaces or protected_interfaces is unknown. "+
+				"Set them statically in the configuration.",
+		)
+	}
+
+	var protectedInterfaces []string
+	if !data.ProtectedInterfaces.IsNull() && !data.ProtectedInterfaces.IsUnknown() {
+		resp.Diagnostics.Append(data.ProtectedInterfaces.ElementsAs(ctx, &protectedInterfaces, false)...)
 	}
 
 	if resp.Diagnostics.HasError() {
@@ -291,6 +321,10 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 		MaxRetries:    retries,
 	}
 	client := api.NewClient(opnOptions)
+	interfaces.RegisterAssignmentGuard(client, interfaces.AssignmentGuard{
+		AllowCore: data.AllowCoreInterfaces.ValueBool(),
+		Protected: protectedInterfaces,
+	})
 
 	resp.DataSourceData = client
 	resp.ResourceData = client

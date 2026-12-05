@@ -120,6 +120,7 @@ func (f *fakeCore) apply(kind, id string, posted map[string]any, add bool) {
 	for k, v := range posted {
 		s, _ := v.(string)
 		switch {
+		case k == "scrambled_password": // volatile
 		case k == "password":
 			if s != "" {
 				rec["password_hash"] = "$hash"

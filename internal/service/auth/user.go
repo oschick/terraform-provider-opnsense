@@ -80,7 +80,7 @@ func userResourceSchema() schema.Schema {
 			"is listed in the provider's `protected_users`, or shares a uid with a protected user. The provider refuses every write while `protected_users` is not set.\n\n" +
 			"~> **Only the attributes here are written.** The provider never posts the user's own privileges, API keys, OTP seed, SSH keys, shell, landing page, language or dashboard, so OPNsense keeps them as they are.\n\n" +
 			"~> **Password.** OPNsense never returns the password. The provider keeps the configured value in state and never reads it back, so a password changed on the firewall is invisible to a plan. " +
-			"Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password cannot log in with one.\n\n" +
+			"Create sends it when set; an update sends it only when its configured value changed. Removing `password` from the configuration does not clear it on the firewall. A user created without a password gets a random one from OPNsense, so it cannot log in with a password.\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the user back and fails when OPNsense returned different values. Only the field names are reported.",
 		Version: 1,
 		Attributes: map[string]schema.Attribute{
@@ -181,8 +181,8 @@ func (r *userResource) readBack(ctx context.Context, id string, sent *auth.User,
 	model := convertUserStructToSchema(live, id, memberships)
 	model.Password = password
 	if sent != nil {
-		// The password reads back empty by design.
-		if diff := differingFields(sent, live, "password"); len(diff) > 0 {
+		// The password reads back empty by design; scrambled_password is volatile.
+		if diff := differingFields(sent, live, "password", "scrambled_password"); len(diff) > 0 {
 			return model, fmt.Errorf("OPNsense saved the user but returned different values for: %s; the write did not take effect", strings.Join(diff, ", "))
 		}
 	}
@@ -207,6 +207,11 @@ func (r *userResource) Create(ctx context.Context, req resource.CreateRequest, r
 
 	managed := !data.GroupMemberships.IsNull()
 	sent := convertUserSchemaToStruct(&data, data.Password.ValueString())
+	if sent.Password == "" {
+		// Core requires a password on add; without one it sets a random one.
+		// Only ever on add: on set the flag would randomise the password again.
+		sent.ScrambledPassword = "1"
+	}
 	id, err := r.client.Auth().AddUser(ctx, sent)
 	// When the read-back fails, state takes what was sent so the created user stays tracked.
 	if id != "" {

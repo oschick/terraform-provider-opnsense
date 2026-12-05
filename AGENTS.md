@@ -129,6 +129,9 @@ if d.Enabled == "" {
 
 `internal/service/routes/route_schema.go` is the reference example. Cover both response shapes with unit tests (see `route_schema_test.go`) — CI only runs against one OPNsense version.
 
+### Auth resources and the lockout guard
+`opnsense_auth_user` and `opnsense_auth_group` (`internal/service/auth`) run a live lockout guard before every create, update, delete and import (`guard.go`). The provider's `protected_users` reaches the service through `auth.SetProtectedUsers`, keyed by the `*api.Client` each provider block configures, so `ResourceData` stays `*api.Client` for every other resource. The guard fails closed: without `protected_users` no auth write runs. The write structs in `opnsense-go` post an allowlist of keys; never add a key there without checking what an empty post does in core.
+
 ### Schema Documentation
 
 - Source `MarkdownDescription` text from the OPNsense UI help text for that field

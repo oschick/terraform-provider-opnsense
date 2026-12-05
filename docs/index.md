@@ -56,5 +56,6 @@ provider "opnsense" {
 - `api_secret` (String) The API secret for a user. Alternatively, can be configured using the `OPNSENSE_API_SECRET` environment variable.
 - `max_backoff` (Number) Maximum backoff period in seconds after failed API calls. Alternatively, can be configured using the `OPNSENSE_MAX_BACKOFF` environment variable.
 - `min_backoff` (Number) Minimum backoff period in seconds after failed API calls. Alternatively, can be configured using the `OPNSENSE_MIN_BACKOFF` environment variable.
+- `protected_users` (Set of String) Names of the users that `opnsense_auth_user` and `opnsense_auth_group` must never write: the users automation logs in with. Before every write the provider resolves them on the firewall and refuses the write to such a user, to a user sharing their uid, and to any group they are a member of. Those resources refuse every write while this is unset; an empty set protects no one.
 - `retries` (Number) Maximum number of retries to perform when an API request fails. Alternatively, can be configured using the `OPNSENSE_RETRIES` environment variable.
 - `uri` (String) The URI to an OPNsense host. Alternatively, can be configured using the `OPNSENSE_URI` environment variable.

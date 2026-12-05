@@ -7,6 +7,7 @@ import (
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/acmeclient"
+	"github.com/browningluke/terraform-provider-opnsense/internal/service/auth"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/diagnostics"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/dnsmasq"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/firewall"
@@ -60,6 +61,8 @@ type OPNsenseProviderModel struct {
 	MaxBackoff    types.Int64  `tfsdk:"max_backoff"`
 	MinBackoff    types.Int64  `tfsdk:"min_backoff"`
 	MaxRetries    types.Int64  `tfsdk:"retries"`
+
+	ProtectedUsers types.Set `tfsdk:"protected_users"`
 }
 
 func (p *opnsenseProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -109,6 +112,13 @@ func (p *opnsenseProvider) Schema(ctx context.Context, req provider.SchemaReques
 				Validators: []validator.Int64{
 					int64validator.Between(1, 2147483647), // Since we convert the int64 to an int(32), set an upper bound.
 				},
+			},
+			"protected_users": schema.SetAttribute{
+				MarkdownDescription: "Names of the users that `opnsense_auth_user` and `opnsense_auth_group` must never write: the users automation logs in with. " +
+					"Before every write the provider resolves them on the firewall and refuses the write to such a user, to a user sharing their uid, and to any group they are a member of. " +
+					"Those resources refuse every write while this is unset; an empty set protects no one.",
+				ElementType: types.StringType,
+				Optional:    true,
 			},
 		},
 	}
@@ -184,6 +194,15 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 			"Unknown OPNsense API Value: retries",
 			"The provider cannot create the OPNsense API client as there is an unknown configuration value for retries. "+
 				"Either target apply the source of the value first, set the value statically in the configuration, or use the OPNSENSE_RETRIES environment variable.",
+		)
+	}
+
+	if data.ProtectedUsers.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(
+			path.Root("protected_users"),
+			"Unknown OPNsense API Value: protected_users",
+			"The provider cannot guard OPNsense users and groups as there is an unknown configuration value for protected_users. "+
+				"Set the value statically in the configuration.",
 		)
 	}
 
@@ -292,6 +311,15 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 	}
 	client := api.NewClient(opnOptions)
 
+	if !data.ProtectedUsers.IsNull() {
+		var names []string
+		resp.Diagnostics.Append(data.ProtectedUsers.ElementsAs(ctx, &names, false)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		auth.SetProtectedUsers(client, names)
+	}
+
 	resp.DataSourceData = client
 	resp.ResourceData = client
 	resp.EphemeralResourceData = client
@@ -300,6 +328,7 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 func (p *opnsenseProvider) Resources(ctx context.Context) []func() resource.Resource {
 	controllers := [][]func() resource.Resource{
 		acmeclient.Resources(ctx),
+		auth.Resources(ctx),
 		diagnostics.Resources(ctx),
 		dnsmasq.Resources(ctx),
 		firewall.Resources(ctx),

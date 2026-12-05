@@ -21,7 +21,7 @@ Configure OSPFv3 interfaces.
 
 ### Read-Only
 
-- `area` (String) The OSPFv3 area this interface belongs to.
+- `area` (String) The UUID of the OSPFv3 area this interface belongs to.
 - `bfd` (Boolean) Enable BFD support for this interface.
 - `carp_depend_on` (String) CARP VHID to depend on.
 - `cost` (Number) Interface cost.

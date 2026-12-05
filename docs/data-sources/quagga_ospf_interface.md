@@ -21,7 +21,7 @@ Configure OSPF interfaces.
 
 ### Read-Only
 
-- `area` (String) The OSPF area this interface belongs to.
+- `area` (String) The ID of the `opnsense_quagga_ospf_area` this interface belongs to.
 - `auth_key` (String, Sensitive) Authentication key.
 - `auth_key_id` (String) Authentication key ID.
 - `auth_type` (String) Authentication type.

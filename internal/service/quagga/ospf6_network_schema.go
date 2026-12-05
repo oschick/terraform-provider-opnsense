@@ -46,7 +46,7 @@ func ospf6NetworkResourceSchema() schema.Schema {
 				Required:            true,
 			},
 			"area": schema.StringAttribute{
-				MarkdownDescription: "The OSPFv3 area.",
+				MarkdownDescription: "The UUID of the OSPFv3 area this network belongs to.",
 				Required:            true,
 			},
 			"area_range": schema.StringAttribute{
@@ -100,7 +100,7 @@ func ospf6NetworkDataSourceSchema() dschema.Schema {
 				Computed:            true,
 			},
 			"area": dschema.StringAttribute{
-				MarkdownDescription: "The OSPFv3 area.",
+				MarkdownDescription: "The UUID of the OSPFv3 area this network belongs to.",
 				Computed:            true,
 			},
 			"area_range": dschema.StringAttribute{
@@ -124,7 +124,7 @@ func convertOSPF6NetworkSchemaToStruct(d *ospf6NetworkResourceModel) (*quagga.OS
 		Enabled:             tools.BoolToString(d.Enabled.ValueBool()),
 		IPAddr:              d.IPAddr.ValueString(),
 		NetMask:             d.NetMask.ValueString(),
-		Area:                d.Area.ValueString(),
+		Area:                api.SelectedMap(d.Area.ValueString()),
 		AreaRange:           d.AreaRange.ValueString(),
 		LinkedPrefixListIn:  api.SelectedMap(d.PrefixListIn.ValueString()),
 		LinkedPrefixListOut: api.SelectedMap(d.PrefixListOut.ValueString()),
@@ -136,7 +136,7 @@ func convertOSPF6NetworkStructToSchema(d *quagga.OSPF6Network) (*ospf6NetworkRes
 		Enabled:       types.BoolValue(tools.StringToBool(d.Enabled)),
 		IPAddr:        types.StringValue(d.IPAddr),
 		NetMask:       types.StringValue(d.NetMask),
-		Area:          types.StringValue(d.Area),
+		Area:          types.StringValue(d.Area.String()),
 		AreaRange:     types.StringValue(d.AreaRange),
 		PrefixListIn:  types.StringValue(d.LinkedPrefixListIn.String()),
 		PrefixListOut: types.StringValue(d.LinkedPrefixListOut.String()),

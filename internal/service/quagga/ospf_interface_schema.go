@@ -79,7 +79,7 @@ func ospfInterfaceResourceSchema() schema.Schema {
 				Default:             stringdefault.StaticString("1"),
 			},
 			"area": schema.StringAttribute{
-				MarkdownDescription: "The OSPF area this interface belongs to. Defaults to `\"\"`.",
+				MarkdownDescription: "The ID of the `opnsense_quagga_ospf_area` this interface belongs to. Defaults to `\"\"`.",
 				Optional:            true,
 				Computed:            true,
 				Default:             stringdefault.StaticString(""),
@@ -198,7 +198,7 @@ func ospfInterfaceDataSourceSchema() dschema.Schema {
 				Computed:            true,
 			},
 			"area": dschema.StringAttribute{
-				MarkdownDescription: "The OSPF area this interface belongs to.",
+				MarkdownDescription: "The ID of the `opnsense_quagga_ospf_area` this interface belongs to.",
 				Computed:            true,
 			},
 			"cost": dschema.Int64Attribute{
@@ -256,7 +256,7 @@ func convertOSPFInterfaceSchemaToStruct(d *ospfInterfaceResourceModel) (*quagga.
 		AuthType:           api.SelectedMap(d.AuthType.ValueString()),
 		AuthKey:            d.AuthKey.ValueString(),
 		AuthKeyID:          d.AuthKeyID.ValueString(),
-		Area:               d.Area.ValueString(),
+		Area:               api.SelectedMap(d.Area.ValueString()),
 		Cost:               tools.Int64ToStringNegative(d.Cost.ValueInt64()),
 		CostDemoted:        tools.Int64ToStringNegative(d.CostDemoted.ValueInt64()),
 		CARPDependOn:       api.SelectedMap(d.CARPDependOn.ValueString()),
@@ -278,7 +278,7 @@ func convertOSPFInterfaceStructToSchema(d *quagga.OSPFInterface) (*ospfInterface
 		AuthType:           types.StringValue(d.AuthType.String()),
 		AuthKey:            types.StringValue(d.AuthKey),
 		AuthKeyID:          types.StringValue(d.AuthKeyID),
-		Area:               types.StringValue(d.Area),
+		Area:               types.StringValue(d.Area.String()),
 		Cost:               types.Int64Value(tools.StringToInt64(d.Cost)),
 		CostDemoted:        types.Int64Value(tools.StringToInt64(d.CostDemoted)),
 		CARPDependOn:       types.StringValue(d.CARPDependOn.String()),

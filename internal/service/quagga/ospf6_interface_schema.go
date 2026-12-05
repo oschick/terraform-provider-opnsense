@@ -54,7 +54,7 @@ func ospf6InterfaceResourceSchema() schema.Schema {
 				Default:             stringdefault.StaticString(""),
 			},
 			"area": schema.StringAttribute{
-				MarkdownDescription: "The OSPFv3 area this interface belongs to. Defaults to `\"\"`.",
+				MarkdownDescription: "The UUID of the OSPFv3 area this interface belongs to. Defaults to `\"\"`.",
 				Optional:            true,
 				Computed:            true,
 				Default:             stringdefault.StaticString(""),
@@ -157,7 +157,7 @@ func ospf6InterfaceDataSourceSchema() dschema.Schema {
 				Computed:            true,
 			},
 			"area": dschema.StringAttribute{
-				MarkdownDescription: "The OSPFv3 area this interface belongs to.",
+				MarkdownDescription: "The UUID of the OSPFv3 area this interface belongs to.",
 				Computed:            true,
 			},
 			"passive": dschema.BoolAttribute{
@@ -212,7 +212,7 @@ func convertOSPF6InterfaceSchemaToStruct(d *ospf6InterfaceResourceModel) (*quagg
 	return &quagga.OSPF6Interface{
 		Enabled:            tools.BoolToString(d.Enabled.ValueBool()),
 		InterfaceName:      api.SelectedMap(d.InterfaceName.ValueString()),
-		Area:               d.Area.ValueString(),
+		Area:               api.SelectedMap(d.Area.ValueString()),
 		Passive:            tools.BoolToString(d.Passive.ValueBool()),
 		Cost:               tools.Int64ToStringNegative(d.Cost.ValueInt64()),
 		CostDemoted:        tools.Int64ToStringNegative(d.CostDemoted.ValueInt64()),
@@ -231,7 +231,7 @@ func convertOSPF6InterfaceStructToSchema(d *quagga.OSPF6Interface) (*ospf6Interf
 	return &ospf6InterfaceResourceModel{
 		Enabled:            types.BoolValue(tools.StringToBool(d.Enabled)),
 		InterfaceName:      types.StringValue(d.InterfaceName.String()),
-		Area:               types.StringValue(d.Area),
+		Area:               types.StringValue(d.Area.String()),
 		Passive:            types.BoolValue(tools.StringToBool(d.Passive)),
 		Cost:               types.Int64Value(tools.StringToInt64(d.Cost)),
 		CostDemoted:        types.Int64Value(tools.StringToInt64(d.CostDemoted)),

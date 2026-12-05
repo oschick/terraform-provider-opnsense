@@ -23,7 +23,7 @@ resource "opnsense_quagga_ospf6_interface" "example" {
 
 ### Optional
 
-- `area` (String) The OSPFv3 area this interface belongs to. Defaults to `""`.
+- `area` (String) The UUID of the OSPFv3 area this interface belongs to. Defaults to `""`.
 - `bfd` (Boolean) Enable BFD support for this interface. Defaults to `false`.
 - `carp_depend_on` (String) CARP VHID to depend on. Defaults to `""`.
 - `cost` (Number) Interface cost. Use `-1` for unset. Defaults to `-1`.

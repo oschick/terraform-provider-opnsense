@@ -24,7 +24,7 @@ resource "opnsense_quagga_ospf6_network" "example" {
 
 ### Required
 
-- `area` (String) The OSPFv3 area.
+- `area` (String) The UUID of the OSPFv3 area this network belongs to.
 - `ip_addr` (String) The IPv6 network address.
 - `net_mask` (String) The prefix length (0-128).
 

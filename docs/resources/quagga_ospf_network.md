@@ -24,7 +24,7 @@ resource "opnsense_quagga_ospf_network" "example" {
 
 ### Required
 
-- `area` (String) The OSPF area in IPv4 dotted notation (e.g. `0.0.0.0`).
+- `area` (String) The ID of the `opnsense_quagga_ospf_area` this network belongs to.
 - `ip_addr` (String) The network IP address.
 - `net_mask` (String) The network mask.
 

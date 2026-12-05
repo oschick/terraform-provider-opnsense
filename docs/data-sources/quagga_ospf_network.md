@@ -21,7 +21,7 @@ Configure OSPF networks.
 
 ### Read-Only
 
-- `area` (String) The OSPF area in IPv4 dotted notation.
+- `area` (String) The ID of the `opnsense_quagga_ospf_area` this network belongs to.
 - `area_range` (String) Area range for summarization.
 - `enabled` (Boolean) Enable this OSPF network.
 - `ip_addr` (String) The network IP address.

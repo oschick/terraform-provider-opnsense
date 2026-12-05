@@ -42,7 +42,7 @@ func ospfNetworkResourceSchema() schema.Schema {
 				Required:            true,
 			},
 			"area": schema.StringAttribute{
-				MarkdownDescription: "The OSPF area in IPv4 dotted notation (e.g. `0.0.0.0`).",
+				MarkdownDescription: "The ID of the `opnsense_quagga_ospf_area` this network belongs to.",
 				Required:            true,
 			},
 			"net_mask": schema.StringAttribute{
@@ -96,7 +96,7 @@ func ospfNetworkDataSourceSchema() dschema.Schema {
 				Computed:            true,
 			},
 			"area": dschema.StringAttribute{
-				MarkdownDescription: "The OSPF area in IPv4 dotted notation.",
+				MarkdownDescription: "The ID of the `opnsense_quagga_ospf_area` this network belongs to.",
 				Computed:            true,
 			},
 			"net_mask": dschema.StringAttribute{
@@ -123,7 +123,7 @@ func convertOSPFNetworkSchemaToStruct(d *ospfNetworkResourceModel) (*quagga.OSPF
 	return &quagga.OSPFNetwork{
 		Enabled:             tools.BoolToString(d.Enabled.ValueBool()),
 		IPAddr:              d.IPAddr.ValueString(),
-		Area:                d.Area.ValueString(),
+		Area:                api.SelectedMap(d.Area.ValueString()),
 		NetMask:             d.NetMask.ValueString(),
 		AreaRange:           d.AreaRange.ValueString(),
 		LinkedPrefixListIn:  api.SelectedMap(d.PrefixListIn.ValueString()),
@@ -135,7 +135,7 @@ func convertOSPFNetworkStructToSchema(d *quagga.OSPFNetwork) (*ospfNetworkResour
 	return &ospfNetworkResourceModel{
 		Enabled:       types.BoolValue(tools.StringToBool(d.Enabled)),
 		IPAddr:        types.StringValue(d.IPAddr),
-		Area:          types.StringValue(d.Area),
+		Area:          types.StringValue(d.Area.String()),
 		NetMask:       types.StringValue(d.NetMask),
 		AreaRange:     types.StringValue(d.AreaRange),
 		PrefixListIn:  types.StringValue(d.LinkedPrefixListIn.String()),

@@ -13,10 +13,10 @@ func TestAccQuaggaOSPFInterfaceResource(t *testing.T) {
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
-				Config: testAccQuaggaOSPFInterfaceResourceConfig("wan", "0.0.0.0", ""),
+				Config: testAccQuaggaOSPFInterfaceResourceConfig("wan", ""),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("opnsense_quagga_ospf_interface.test", "interface_name", "wan"),
-					resource.TestCheckResourceAttr("opnsense_quagga_ospf_interface.test", "area", "0.0.0.0"),
+					resource.TestCheckResourceAttrPair("opnsense_quagga_ospf_interface.test", "area", "opnsense_quagga_ospf_area.test", "id"),
 					resource.TestCheckResourceAttr("opnsense_quagga_ospf_interface.test", "enabled", "true"),
 					resource.TestCheckResourceAttrSet("opnsense_quagga_ospf_interface.test", "id"),
 				),
@@ -27,7 +27,7 @@ func TestAccQuaggaOSPFInterfaceResource(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
-				Config: testAccQuaggaOSPFInterfaceResourceConfig("wan", "0.0.0.0", "broadcast"),
+				Config: testAccQuaggaOSPFInterfaceResourceConfig("wan", "broadcast"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("opnsense_quagga_ospf_interface.test", "network_type", "broadcast"),
 				),
@@ -36,11 +36,16 @@ func TestAccQuaggaOSPFInterfaceResource(t *testing.T) {
 	})
 }
 
-func testAccQuaggaOSPFInterfaceResourceConfig(interfaceName, area, networkType string) string {
+func testAccQuaggaOSPFInterfaceResourceConfig(interfaceName, networkType string) string {
 	config := `
+resource "opnsense_quagga_ospf_area" "test" {
+  area_id = "0.0.0.1"
+  type    = "stub"
+}
+
 resource "opnsense_quagga_ospf_interface" "test" {
   interface_name = "` + interfaceName + `"
-  area           = "` + area + `"
+  area           = opnsense_quagga_ospf_area.test.id
 `
 	if networkType != "" {
 		config += `  network_type   = "` + networkType + `"` + "\n"

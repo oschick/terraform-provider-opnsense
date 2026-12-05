@@ -21,7 +21,7 @@ Configure OSPFv3 networks.
 
 ### Read-Only
 
-- `area` (String) The OSPFv3 area.
+- `area` (String) The UUID of the OSPFv3 area this network belongs to.
 - `area_range` (String) Area range for summarization.
 - `enabled` (Boolean) Enable this OSPFv3 network.
 - `ip_addr` (String) The IPv6 network address.

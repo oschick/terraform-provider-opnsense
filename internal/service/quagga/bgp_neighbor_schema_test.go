@@ -1,6 +1,7 @@
 package quagga
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
@@ -152,4 +153,17 @@ func TestBgpNeighborUnknownTimersAreSentEmpty(t *testing.T) {
 	assert.Equal(t, "", st.KeepAlive)
 	assert.Equal(t, "", st.HoldDown)
 	assert.Equal(t, "", st.SoftReconfigurationInbound)
+}
+
+// Unset timers must post an empty value, which core stores as unset; 0 would
+// fail the 1..1000 and 3..3000 range checks.
+func TestBgpNeighborUnsetTimersPostEmpty(t *testing.T) {
+	m := newBgpNeighborModel(types.StringValue(""))
+	m.KeepAlive, m.HoldDown = types.Int64Null(), types.Int64Unknown()
+	st, err := convertBGPNeighborSchemaToStruct(m)
+	require.NoError(t, err)
+	b, err := json.Marshal(st)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"keepalive":""`)
+	assert.Contains(t, string(b), `"holddown":""`)
 }

@@ -167,3 +167,18 @@ func TestBgpNeighborUnsetTimersPostEmpty(t *testing.T) {
 	assert.Contains(t, string(b), `"keepalive":""`)
 	assert.Contains(t, string(b), `"holddown":""`)
 }
+
+// An unset timer reads back as "" and must stay null in state; a -1 there would
+// be posted on the next update, which OPNsense rejects as an invalid integer.
+func TestBgpNeighborUnsetTimersReadNullAndRoundTrip(t *testing.T) {
+	m, err := convertBGPNeighborStructToSchema(&quagga.BGPNeighbor{KeepAlive: "", HoldDown: "", RemoteAS: "64512"})
+	require.NoError(t, err)
+	assert.True(t, m.KeepAlive.IsNull())
+	assert.True(t, m.HoldDown.IsNull())
+	st, err := convertBGPNeighborSchemaToStruct(m)
+	require.NoError(t, err)
+	b, err := json.Marshal(st)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"keepalive":""`)
+	assert.Contains(t, string(b), `"holddown":""`)
+}

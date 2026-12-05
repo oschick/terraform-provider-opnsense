@@ -517,8 +517,8 @@ func convertBGPNeighborStructToSchema(d *quagga.BGPNeighbor) (*bgpNeighborResour
 		MultiProtocol:         types.BoolValue(tools.StringToBool(d.MultiProtocol)),
 		RRClient:              types.BoolValue(tools.StringToBool(d.RRClient)),
 		BFD:                   types.BoolValue(tools.StringToBool(d.BFD)),
-		KeepAlive:             types.Int64Value(tools.StringToInt64(d.KeepAlive)),
-		HoldDown:              types.Int64Value(tools.StringToInt64(d.HoldDown)),
+		KeepAlive:             tools.StringToInt64Null(d.KeepAlive), // unset reads "": null, not -1
+		HoldDown:              tools.StringToInt64Null(d.HoldDown),
 		ConnectTimer:          types.Int64Value(tools.StringToInt64(d.ConnectTimer)),
 		DefaultRoute:          types.BoolValue(tools.StringToBool(d.DefaultRoute)),
 		ASOverride:            types.BoolValue(tools.StringToBool(d.ASOverride)),

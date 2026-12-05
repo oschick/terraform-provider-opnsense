@@ -15,13 +15,13 @@ import (
 
 // ospfNetworkResourceModel describes the resource data model.
 type ospfNetworkResourceModel struct {
-	Enabled        types.Bool   `tfsdk:"enabled"`
-	IPAddr         types.String `tfsdk:"ip_addr"`
-	Area           types.String `tfsdk:"area"`
-	NetMask        types.String `tfsdk:"net_mask"`
-	AreaRange      types.String `tfsdk:"area_range"`
-	PrefixListIn   types.String `tfsdk:"prefix_list_in"`
-	PrefixListOut  types.String `tfsdk:"prefix_list_out"`
+	Enabled       types.Bool   `tfsdk:"enabled"`
+	IPAddr        types.String `tfsdk:"ip_addr"`
+	Area          types.String `tfsdk:"area"`
+	NetMask       types.String `tfsdk:"net_mask"`
+	AreaRange     types.String `tfsdk:"area_range"`
+	PrefixListIn  types.String `tfsdk:"prefix_list_in"`
+	PrefixListOut types.String `tfsdk:"prefix_list_out"`
 
 	Id types.String `tfsdk:"id"`
 }

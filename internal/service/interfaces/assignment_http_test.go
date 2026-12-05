@@ -379,3 +379,21 @@ func TestAssignmentHTTPCreateAppliesNewKey(t *testing.T) {
 	require.False(t, resp.State.Get(ctx, &got).HasError())
 	assert.Equal(t, want, got)
 }
+
+// The queue is pending, but the search lists our key with no action and no
+// other key queued: an unexplained change, so nothing is applied.
+func TestAssignmentHTTPUnexplainedQueueNotApplied(t *testing.T) {
+	state := assignmentModel("opt3", "vlan01")
+	plan := state
+	plan.IPv4Address = types.StringValue("192.0.2.2/24")
+	f := &fakeAssignments{
+		queuedAfter: map[string]string{"opt3": ""},
+		items:       map[string]*interfaces.Assignment{"opt3": liveOf(state, "")},
+	}
+	r, sr := newFakeResource(t, f, AssignmentGuard{})
+
+	resp := runUpdate(t, r, sr, state, plan)
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), "none are listed")
+	assert.False(t, f.called("POST reconfigure"), "never apply an unexplained queued change")
+}

@@ -242,10 +242,19 @@ func (r *assignmentResource) writeAndApply(ctx context.Context, key string, writ
 		return id, fmt.Errorf("list the queue after the write: %w; the change to %q is queued but not applied", err, id)
 	}
 	var others []string
+	ownListed, ownQueued := false, false
 	for _, row := range search.Rows {
-		if row.PendingAction != "" && row.Identifier != id {
+		if row.Identifier == id {
+			ownListed, ownQueued = true, row.PendingAction != ""
+		} else if row.PendingAction != "" {
 			others = append(others, fmt.Sprintf("%s (%s)", row.Identifier, row.PendingAction))
 		}
+	}
+	// Fail closed: the queue is pending, so it must be our change. Core leaves a
+	// queued delete out of the search, so only "listed but not queued" is unexplained.
+	if ownListed && !ownQueued && len(others) == 0 {
+		return id, fmt.Errorf("changes are queued, but not for %q and none are listed; nothing was applied. "+
+			"Review the queue under Interfaces: Assignments", id)
 	}
 	if len(others) > 0 {
 		sort.Strings(others)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
@@ -22,6 +23,13 @@ var _ resource.ResourceWithImportState = &clientResource{}
 func newClientResource() resource.Resource {
 	return &clientResource{}
 }
+
+// peerWriteMu serialises the writes that change the peer/server association.
+// OPNsense reconciles a server's peers from the servers posted with a client
+// (and the reverse), so a client update that reads servers and a server write
+// that changes peers in the same apply must not interleave, or the client
+// update re-adds the stale association.
+var peerWriteMu sync.Mutex
 
 // clientResource defines the resource implementation.
 type clientResource struct {
@@ -163,6 +171,9 @@ func (r *clientResource) Update(ctx context.Context, req resource.UpdateRequest,
 			fmt.Sprintf("Unable to parse wg client, got error: %s", err))
 		return
 	}
+
+	peerWriteMu.Lock()
+	defer peerWriteMu.Unlock()
 
 	// OPNsense keeps the peer-to-instance association on the client, in a field
 	// this schema does not model, and clears it when setClient omits it. Carry

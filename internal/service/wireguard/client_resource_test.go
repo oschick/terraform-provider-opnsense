@@ -84,6 +84,13 @@ func TestAccWireguardClientResource_UpdateKeepsServer(t *testing.T) {
 						"opnsense_wireguard_server.test", "peers.*", "opnsense_wireguard_client.test", "id"),
 				),
 			},
+			{
+				// Re-read the server: the check above ran on state from before
+				// the client update could have detached the peer.
+				RefreshState: true,
+				Check: resource.TestCheckTypeSetElemAttrPair(
+					"opnsense_wireguard_server.test", "peers.*", "opnsense_wireguard_client.test", "id"),
+			},
 		},
 	})
 }

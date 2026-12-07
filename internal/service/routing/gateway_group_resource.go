@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
@@ -102,6 +103,36 @@ func splitTier(s string) api.SelectedMapList {
 	return strings.Split(s, ",")
 }
 
+// Core offers a tier's gateways from the configd action `interface gateways
+// list`, which caches for 20 s (cache_ttl in actions_interface.conf). A gateway
+// created just before the group is not an option yet, and the write fails
+// with "Option [x] not in list" on an item field. Such a failure is retried
+// for a bounded time; every other error is returned at once.
+var (
+	tierOptionsRetryFor   = 30 * time.Second
+	tierOptionsRetryDelay = 3 * time.Second
+)
+
+func isTierOptionError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "not in list") && strings.Contains(msg, "gateway_group.item")
+}
+
+func retryTierOptions(ctx context.Context, call func() error) error {
+	deadline := time.Now().Add(tierOptionsRetryFor)
+	for {
+		err := call()
+		if err == nil || !isTierOptionError(err) || !time.Now().Add(tierOptionsRetryDelay).Before(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(tierOptionsRetryDelay):
+		}
+	}
+}
+
 func diagsError(diags diag.Diagnostics) error {
 	var all []error
 	for _, d := range diags.Errors() {
@@ -125,7 +156,11 @@ func (r *gatewayGroupResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 
-	id, err := r.client.Routing().AddGatewayGroup(ctx, sent)
+	var id string
+	err := retryTierOptions(ctx, func() (err error) {
+		id, err = r.client.Routing().AddGatewayGroup(ctx, sent)
+		return err
+	})
 
 	// The id is computed, so state needs it. When the read-back fails, state
 	// takes the plan so the created object stays tracked.
@@ -191,7 +226,9 @@ func (r *gatewayGroupResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	err := r.client.Routing().UpdateGatewayGroup(ctx, data.Id.ValueString(), sent)
+	err := retryTierOptions(ctx, func() error {
+		return r.client.Routing().UpdateGatewayGroup(ctx, data.Id.ValueString(), sent)
+	})
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error",
 			fmt.Sprintf("Unable to update gateway group, got error: %s", err))

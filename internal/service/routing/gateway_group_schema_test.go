@@ -3,6 +3,7 @@ package routing
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"sort"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
@@ -285,4 +287,40 @@ func TestGatewayGroupValidateConfig(t *testing.T) {
 	assert.True(t, check(memberSet(t)), "no members")
 	assert.True(t, check(memberSet(t, "a", 1, "a", 2)), "same gateway in two tiers")
 	assert.False(t, check(memberSet(t, "a", 1, "b", 1, "c", 3)))
+}
+
+func TestRetryTierOptions(t *testing.T) {
+	oldFor, oldDelay := tierOptionsRetryFor, tierOptionsRetryDelay
+	tierOptionsRetryFor, tierOptionsRetryDelay = 200*time.Millisecond, 5*time.Millisecond
+	t.Cleanup(func() { tierOptionsRetryFor, tierOptionsRetryDelay = oldFor, oldDelay })
+	notInList := errors.New("resource not changed. result: failed. errors: map[gateway_group.item:Option [gw] not in list.]")
+
+	calls := 0
+	err := retryTierOptions(context.Background(), func() error {
+		calls++
+		if calls <= 3 {
+			return notInList
+		}
+		return nil
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, 4, calls)
+
+	calls = 0
+	err = retryTierOptions(context.Background(), func() error { calls++; return notInList })
+	assert.Equal(t, notInList, err, "gives up with the last error")
+	assert.Greater(t, calls, 1)
+
+	calls = 0
+	other := errors.New("errors: map[gateway_group.name:Gateway group with this name already exists.]")
+	err = retryTierOptions(context.Background(), func() error { calls++; return other })
+	assert.Equal(t, other, err)
+	assert.Equal(t, 1, calls, "other errors are not retried")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls = 0
+	err = retryTierOptions(ctx, func() error { calls++; return notInList })
+	assert.Equal(t, notInList, err)
+	assert.Equal(t, 1, calls, "a cancelled context stops the retry")
 }

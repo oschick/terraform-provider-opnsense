@@ -324,20 +324,26 @@ func TestPEMValueRedactsString(t *testing.T) {
 	assert.Equal(t, "<null>", pemValue{StringValue: types.StringNull()}.String())
 }
 
-func TestKeyPairValidateConfigRequiresPublicKey(t *testing.T) {
+func TestKeyPairValidateConfigRequiresKeys(t *testing.T) {
 	ctx := context.Background()
 	s := keyPairResourceSchema()
 	r := &keyPairResource{}
-	check := func(pub pemValue) bool {
+	null, unknown := types.StringNull(), types.StringUnknown()
+	check := func(pub, priv types.String) bool {
 		m := baseKeyPairModel()
-		m.PublicKey = pub
+		m.PublicKey, m.PrivateKey = pemValue{StringValue: pub}, pemValue{StringValue: priv}
 		state := tfsdk.State{Schema: s}
 		require.False(t, state.Set(ctx, &m).HasError())
 		resp := &resource.ValidateConfigResponse{}
 		r.ValidateConfig(ctx, resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: state.Raw}}, resp)
 		return resp.Diagnostics.HasError()
 	}
-	assert.False(t, check(newPEMValue(testPub)))
-	assert.True(t, check(pemValue{StringValue: types.StringNull()}))
-	assert.False(t, check(pemValue{StringValue: types.StringUnknown()}))
+	pub, priv := types.StringValue(testPub), types.StringValue(testPriv)
+	assert.False(t, check(pub, priv))
+	assert.False(t, check(pub, types.StringValue("")), "empty private key: public-key-only pair")
+	assert.True(t, check(pub, null), "an omitted private key would clear the live one")
+	assert.True(t, check(null, priv))
+	assert.True(t, check(types.StringValue(" \n"), priv), "empty public key")
+	assert.True(t, check(types.StringValue(""), priv))
+	assert.False(t, check(unknown, unknown))
 }

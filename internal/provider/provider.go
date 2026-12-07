@@ -414,6 +414,7 @@ func (p *opnsenseProvider) DataSources(ctx context.Context) []func() datasource.
 		openvpn.DataSources(ctx),
 		quagga.DataSources(ctx),
 		routes.DataSources(ctx),
+		routing.DataSources(ctx),
 		trust.DataSources(ctx),
 		unbound.DataSources(ctx),
 		wireguard.DataSources(ctx),

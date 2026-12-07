@@ -29,7 +29,7 @@ func keyPairResourceSchema() schema.Schema {
 		MarkdownDescription: "IPsec key pairs, used by connections that authenticate with public keys (`pubkey`). " +
 			"Import takes the UUID of the key pair (the `uuid` of `/api/ipsec/key_pairs/search_item` entries).\n\n" +
 			"The private key is sensitive: it is stored in the Terraform state, so supply it from a secret store and keep the state protected. " +
-			"`private_key` must be set explicitly, to `""` for a key pair that holds only a peer's public key (core allows those), so that omitting it never clears a live key. " +
+			"`private_key` must be set explicitly, to `\"\"` for a key pair that holds only a peer's public key (core allows those), so that omitting it never clears a live key. " +
 			"Core returns the private key on read, so a key changed outside Terraform shows as a diff. " +
 			"Keys are compared after normalising line endings and the whitespace around each line, so a pasted or imported key plans no diff. " +
 			"Core checks that the private key belongs to the public key and rejects the write when it does not.\n\n" +
@@ -59,7 +59,7 @@ func keyPairResourceSchema() schema.Schema {
 			},
 			"private_key": schema.StringAttribute{
 				CustomType:          pemType{},
-				MarkdownDescription: "Private key in PEM format that belongs to `public_key`, including the `-----BEGIN ...-----` and `-----END ...-----` lines. Sensitive; stored in the state. Required in the configuration; set it to `""` for a key pair that holds only a peer's public key.",
+				MarkdownDescription: "Private key in PEM format that belongs to `public_key`, including the `-----BEGIN ...-----` and `-----END ...-----` lines. Sensitive; stored in the state. Required in the configuration; set it to `\"\"` for a key pair that holds only a peer's public key.",
 				Optional:            true,
 				Computed:            true,
 				Sensitive:           true,

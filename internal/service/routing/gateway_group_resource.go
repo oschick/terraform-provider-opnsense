@@ -67,23 +67,24 @@ func (r *gatewayGroupResource) Configure(ctx context.Context, req resource.Confi
 // a disabled member reads as absent there. The tiers therefore come from the
 // search rows, which carry the stored values.
 func (r *gatewayGroupResource) readBack(ctx context.Context, id string) (*gatewayGroupResourceModel, error) {
-	live, err := r.client.Routing().GetGatewayGroup(ctx, id)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := r.client.Routing().GatewayGroupSearch(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var stored *routinglib.GatewayGroupSearchRow
 	for i := range rows.Rows {
 		if rows.Rows[i].Id == id {
-			stored = &rows.Rows[i]
-			break
+			return readGatewayGroup(ctx, r.client, &rows.Rows[i])
 		}
 	}
-	if stored == nil {
-		return nil, &errs.NotFoundError{}
+	return nil, &errs.NotFoundError{}
+}
+
+// readGatewayGroup builds the model of the group a search row describes: the
+// get endpoint supplies the settings, the row the tiers.
+func readGatewayGroup(ctx context.Context, client opnsense.Client, stored *routinglib.GatewayGroupSearchRow) (*gatewayGroupResourceModel, error) {
+	live, err := client.Routing().GetGatewayGroup(ctx, stored.Id)
+	if err != nil {
+		return nil, err
 	}
 	live.Tier1, live.Tier2, live.Tier3 = splitTier(stored.Tier1), splitTier(stored.Tier2), splitTier(stored.Tier3)
 	live.Tier4, live.Tier5 = splitTier(stored.Tier4), splitTier(stored.Tier5)
@@ -92,7 +93,7 @@ func (r *gatewayGroupResource) readBack(ctx context.Context, id string) (*gatewa
 	if diags.HasError() {
 		return nil, diagsError(diags)
 	}
-	model.Id = types.StringValue(id)
+	model.Id = types.StringValue(stored.Id)
 	return model, nil
 }
 

@@ -236,17 +236,24 @@ func buildPayload(modelKey string, values map[string]string) (map[string]any, er
 }
 
 // checkSetResult turns a failed Set call into an error carrying the API's
-// validation text.
+// validation text. Most controllers answer {"result":"saved"}; core/firmware
+// answers {"status":"ok"} and reports a failure as {"status":"failure",
+// "status_msg":[...]}.
 func checkSetResult(body json.RawMessage) error {
 	var resp struct {
 		Result      string         `json:"result"`
+		Status      string         `json:"status"`
 		Validations map[string]any `json:"validations"`
+		StatusMsg   []string       `json:"status_msg"`
 	}
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return fmt.Errorf("unexpected set response: %w", err)
 	}
-	if resp.Result == "saved" {
+	if resp.Result == "saved" || resp.Status == "ok" {
 		return nil
+	}
+	if len(resp.StatusMsg) > 0 {
+		return fmt.Errorf("OPNsense did not save the settings (status: %q): %s", resp.Status, strings.Join(resp.StatusMsg, "; "))
 	}
 	if len(resp.Validations) == 0 {
 		return fmt.Errorf("OPNsense did not save the settings (result: %q)", resp.Result)

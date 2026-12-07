@@ -167,3 +167,33 @@ func TestFrameworkPlanOfApplied(t *testing.T) {
 		})
 	}
 }
+
+func TestFrameworkCreateWithoutApplyWritesOnly(t *testing.T) {
+	tr := newFake(mdnsLive)
+	h := newHarness(t, tr)
+
+	noApply := func(v tftypes.Value) tftypes.Value {
+		var m map[string]tftypes.Value
+		require.NoError(t, v.As(&m))
+		m["apply"] = tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, nil)
+		return tftypes.NewValue(h.typ, m)
+	}
+	null := tftypes.NewValue(h.typ, nil)
+	config := noApply(h.obj(nil, planPath, map[string]string{"enabled": "0"}, nil))
+	proposed := noApply(h.obj(tftypes.UnknownValue, planPath, map[string]string{"enabled": "0"}, tftypes.UnknownValue))
+
+	planResp := h.plan(null, proposed, config)
+	applyResp, err := h.srv.ApplyResourceChange(context.Background(), &tfprotov6.ApplyResourceChangeRequest{
+		TypeName: "opnsense_settings", PriorState: h.dv(null), PlannedState: planResp.PlannedState, Config: h.dv(config),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, applyResp.Diagnostics)
+
+	got := h.decode(applyResp.NewState)
+	var applied bool
+	require.NoError(t, got["applied"].As(&applied))
+	assert.True(t, applied)
+	assert.True(t, got["apply"].IsNull())
+	require.Len(t, tr.posts, 1)
+	assert.Equal(t, "mdnsrepeater/settings/set", tr.posts[0].endpoint)
+}

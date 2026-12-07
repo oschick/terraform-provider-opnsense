@@ -54,7 +54,7 @@ func settingsResourceSchema() schema.Schema {
 	return schema.Schema{
 		MarkdownDescription: "Manages the declared keys of any OPNsense MVC settings singleton by model path " +
 			"(`<module>/<controller>`, read with `<path>/get` and written with `<path>/set`), then calls the " +
-			"configured `apply` endpoints. Only the declared keys are written and read back, so undeclared " +
+			"configured `apply` endpoints, if any. Only the declared keys are written and read back, so undeclared " +
 			"live settings never show as drift.\n\n" +
 			"**Adoption:** there is no import. Create adopts the singleton: it writes the declared keys that " +
 			"differ from the live values and applies only when something changed.\n\n" +
@@ -110,6 +110,8 @@ func settingsResourceSchema() schema.Schema {
 				Optional:    true,
 				ElementType: types.StringType,
 				MarkdownDescription: "Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. " +
+					"Optional: leave it out, or empty, for a model whose `set` applies itself (for example `core/firmware`); " +
+					"the resource then calls nothing after the write. " +
 					"Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, " +
 					"and answer `{\"status\":\"ok\"}` or a `result` that names no failure.",
 				Validators: []validator.List{

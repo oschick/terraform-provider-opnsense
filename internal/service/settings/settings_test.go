@@ -165,6 +165,39 @@ func TestSetFailedErrorsWithoutApply(t *testing.T) {
 	require.Len(t, tr.posts, 1)
 }
 
+func TestWriteWithoutApplyEndpointsPostsOnlySet(t *testing.T) {
+	for name, apply := range map[string][]string{"nil": nil, "empty": {}} {
+		t.Run(name, func(t *testing.T) {
+			tr := newFake(mdnsLive)
+			err := writeValues(context.Background(), tr, "mdnsrepeater/settings", "mdnsrepeater",
+				map[string]string{"enabled": "0"}, apply, false)
+			require.NoError(t, err)
+			require.Len(t, tr.posts, 1)
+			assert.Equal(t, "mdnsrepeater/settings/set", tr.posts[0].endpoint)
+		})
+	}
+}
+
+func TestCheckSetResult(t *testing.T) {
+	for body, want := range map[string]string{
+		`{"result":"saved"}`: "",
+		// core/firmware answers with a status instead of a result.
+		`{"status":"ok"}`: "",
+		`{"status":"failure","status_msg":["bad mirror"]}`: "bad mirror",
+		`{"status":"failure"}`:                             "did not save",
+		`{"result":"failed","validations":{"a.b":"nope"}}`: "a.b",
+		`{}`: "did not save",
+	} {
+		err := checkSetResult(json.RawMessage(body))
+		if want == "" {
+			assert.NoError(t, err, body)
+			continue
+		}
+		require.Error(t, err, body)
+		assert.Contains(t, err.Error(), want, body)
+	}
+}
+
 func TestCheckApplyResult(t *testing.T) {
 	for body, ok := range map[string]bool{
 		`{"status":"ok"}`:         true,

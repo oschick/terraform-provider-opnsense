@@ -3,7 +3,7 @@
 page_title: "opnsense_settings Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
-  Manages the declared keys of any OPNsense MVC settings singleton by model path (<module>/<controller>, read with <path>/get and written with <path>/set), then calls the configured apply endpoints. Only the declared keys are written and read back, so undeclared live settings never show as drift.
+  Manages the declared keys of any OPNsense MVC settings singleton by model path (<module>/<controller>, read with <path>/get and written with <path>/set), then calls the configured apply endpoints, if any. Only the declared keys are written and read back, so undeclared live settings never show as drift.
   Adoption: there is no import. Create adopts the singleton: it writes the declared keys that differ from the live values and applies only when something changed.
   Destroy: singletons cannot be destroyed. Destroy removes the resource from state only and leaves the live settings as they are.
   Do not declare secret keys: values appear in plan output and state. Write-only fields are not supported: a written key that reads back empty is an error.
@@ -11,7 +11,7 @@ description: |-
 
 # opnsense_settings (Resource)
 
-Manages the declared keys of any OPNsense MVC settings singleton by model path (`<module>/<controller>`, read with `<path>/get` and written with `<path>/set`), then calls the configured `apply` endpoints. Only the declared keys are written and read back, so undeclared live settings never show as drift.
+Manages the declared keys of any OPNsense MVC settings singleton by model path (`<module>/<controller>`, read with `<path>/get` and written with `<path>/set`), then calls the configured `apply` endpoints, if any. Only the declared keys are written and read back, so undeclared live settings never show as drift.
 
 **Adoption:** there is no import. Create adopts the singleton: it writes the declared keys that differ from the live values and applies only when something changed.
 
@@ -47,7 +47,7 @@ resource "opnsense_settings" "mdnsrepeater" {
 
 ### Optional
 
-- `apply` (List of String) Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, and answer `{"status":"ok"}` or a `result` that names no failure.
+- `apply` (List of String) Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. Optional: leave it out, or empty, for a model whose `set` applies itself (for example `core/firmware`); the resource then calls nothing after the write. Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, and answer `{"status":"ok"}` or a `result` that names no failure.
 
 ### Read-Only
 

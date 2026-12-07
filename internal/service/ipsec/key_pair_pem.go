@@ -81,4 +81,13 @@ func (v pemValue) StringSemanticEquals(ctx context.Context, newValuable basetype
 	return normalizePEM(v.ValueString()) == normalizePEM(other.ValueString()), nil
 }
 
+// String redacts the key so it never reaches a log or a diagnostic; null and
+// unknown keep their usual rendering.
+func (v pemValue) String() string {
+	if v.IsNull() || v.IsUnknown() {
+		return v.StringValue.String()
+	}
+	return "<redacted PEM>"
+}
+
 func newPEMValue(s string) pemValue { return pemValue{StringValue: basetypes.NewStringValue(s)} }

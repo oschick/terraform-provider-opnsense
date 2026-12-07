@@ -19,6 +19,7 @@ import (
 var _ resource.Resource = &keyPairResource{}
 var _ resource.ResourceWithConfigure = &keyPairResource{}
 var _ resource.ResourceWithImportState = &keyPairResource{}
+var _ resource.ResourceWithValidateConfig = &keyPairResource{}
 
 func newKeyPairResource() resource.Resource {
 	return &keyPairResource{}
@@ -199,4 +200,19 @@ func (r *keyPairResource) ImportState(ctx context.Context, req resource.ImportSt
 	}
 
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// ValidateConfig requires public_key, which is optional in the schema only so
+// that the plan can keep the stored text (see pemSemanticPlan). Unknown values
+// are not judged.
+func (r *keyPairResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var pub pemValue
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("public_key"), &pub)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if pub.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("public_key"), "Missing required argument",
+			"The argument \"public_key\" is required, but no definition was found.")
+	}
 }

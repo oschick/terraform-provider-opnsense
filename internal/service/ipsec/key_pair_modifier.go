@@ -66,3 +66,21 @@ func (keyDerivedInt64) PlanModifyInt64(ctx context.Context, req planmodifier.Int
 		resp.PlanValue = req.StateValue
 	}
 }
+
+// pemSemanticPlan keeps the prior state value when the configured PEM differs
+// from it only in whitespace or line endings, so such a key plans no change
+// (core's equality in Create/Read/Update does not run at plan time).
+type pemSemanticPlan struct{}
+
+func (pemSemanticPlan) Description(context.Context) string {
+	return "Keeps the stored key when the configured one differs only in whitespace."
+}
+func (m pemSemanticPlan) MarkdownDescription(ctx context.Context) string { return m.Description(ctx) }
+func (pemSemanticPlan) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() || req.StateValue.IsNull() || req.StateValue.IsUnknown() {
+		return
+	}
+	if normalizePEM(req.ConfigValue.ValueString()) == normalizePEM(req.StateValue.ValueString()) {
+		resp.PlanValue = req.StateValue
+	}
+}

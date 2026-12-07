@@ -64,7 +64,7 @@ func TestKeyPairSchema(t *testing.T) {
 
 	assert.True(t, s.Attributes["private_key"].IsSensitive(), "the private key is sensitive in plan and state")
 	assert.False(t, s.Attributes["public_key"].IsSensitive())
-	assert.True(t, s.Attributes["private_key"].IsRequired())
+	assert.True(t, s.Attributes["private_key"].IsOptional(), "a public-key-only pair has no private key")
 	assert.True(t, s.Attributes["key_size"].IsComputed())
 	assert.True(t, s.Attributes["fingerprint"].IsComputed())
 }
@@ -107,8 +107,8 @@ func TestKeyPairWireFormat(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &payload))
 	assert.Equal(t, "site-b", payload["name"])
 	assert.Equal(t, "rsa", payload["keyType"])
-	assert.Equal(t, testPub, payload["publicKey"], "keys are sent normalised")
-	assert.Equal(t, testPriv, payload["privateKey"])
+	assert.Equal(t, testPub+"\r\n", payload["publicKey"], "keys are sent verbatim")
+	assert.Equal(t, "\r\n"+testPriv+"\r\n", payload["privateKey"])
 	assert.Equal(t, "", payload["keySize"], "computed fields are not sent from the plan")
 	assert.Equal(t, "", payload["keyFingerprint"])
 }
@@ -302,4 +302,48 @@ func TestKeyPairDerivedFieldsPlan(t *testing.T) {
 		assert.True(t, size.IsUnknown(), name)
 		assert.True(t, fp.IsUnknown(), name)
 	}
+}
+
+func TestPEMSemanticPlan(t *testing.T) {
+	ctx := context.Background()
+	run := func(config, state types.String) types.String {
+		resp := &planmodifier.StringResponse{PlanValue: config}
+		pemSemanticPlan{}.PlanModifyString(ctx, planmodifier.StringRequest{ConfigValue: config, PlanValue: config, StateValue: state}, resp)
+		return resp.PlanValue
+	}
+	stored := types.StringValue(testPub)
+	assert.Equal(t, stored, run(types.StringValue(" "+testPub+"\r\n"), stored), "whitespace-only difference keeps the stored text")
+	other := types.StringValue("-----BEGIN PUBLIC KEY-----\nOTHER\n-----END PUBLIC KEY-----")
+	assert.Equal(t, other, run(other, stored), "a different key plans the change")
+	assert.Equal(t, other, run(other, types.StringNull()), "no prior state plans the configured value")
+}
+
+func TestPEMValueRedactsString(t *testing.T) {
+	assert.NotContains(t, newPEMValue(testPriv).String(), "PRIVATE")
+	assert.NotContains(t, newPEMValue(testPriv).String(), "VVZX")
+	assert.Equal(t, "<null>", pemValue{StringValue: types.StringNull()}.String())
+}
+
+func TestKeyPairValidateConfigRequiresKeys(t *testing.T) {
+	ctx := context.Background()
+	s := keyPairResourceSchema()
+	r := &keyPairResource{}
+	null, unknown := types.StringNull(), types.StringUnknown()
+	check := func(pub, priv types.String) bool {
+		m := baseKeyPairModel()
+		m.PublicKey, m.PrivateKey = pemValue{StringValue: pub}, pemValue{StringValue: priv}
+		state := tfsdk.State{Schema: s}
+		require.False(t, state.Set(ctx, &m).HasError())
+		resp := &resource.ValidateConfigResponse{}
+		r.ValidateConfig(ctx, resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: state.Raw}}, resp)
+		return resp.Diagnostics.HasError()
+	}
+	pub, priv := types.StringValue(testPub), types.StringValue(testPriv)
+	assert.False(t, check(pub, priv))
+	assert.False(t, check(pub, types.StringValue("")), "empty private key: public-key-only pair")
+	assert.True(t, check(pub, null), "an omitted private key would clear the live one")
+	assert.True(t, check(null, priv))
+	assert.True(t, check(types.StringValue(" \n"), priv), "empty public key")
+	assert.True(t, check(types.StringValue(""), priv))
+	assert.False(t, check(unknown, unknown))
 }

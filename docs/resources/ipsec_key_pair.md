@@ -4,17 +4,17 @@ page_title: "opnsense_ipsec_key_pair Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
   IPsec key pairs, used by connections that authenticate with public keys (pubkey). Import takes the UUID of the key pair (the uuid of /api/ipsec/key_pairs/search_item entries).
-  The private key is sensitive: it is stored in the Terraform state, so supply it from a secret store and keep the state protected. Core returns the private key on read, so a key changed outside Terraform shows as a diff. Keys are compared after normalising line endings and the whitespace around each line, so a pasted or imported key plans no diff. Core checks that the private key belongs to the public key and rejects the write when it does not.
-  Core does not refuse to delete a key pair that a connection's local or remote authentication still lists in public_keys: the key pair is removed and the reference is left dangling, so detach the key pair from its authentication entries first.
+  The private key is sensitive: it is stored in the Terraform state, so supply it from a secret store and keep the state protected. private_key must be set explicitly, to "" for a key pair that holds only a peer's public key (core allows those), so that omitting it never clears a live key. Core returns the private key on read, so a key changed outside Terraform shows as a diff. Keys are compared after normalising line endings and the whitespace around each line, so a pasted or imported key plans no diff. Core checks that the private key belongs to the public key and rejects the write when it does not.
+  Authentication entries (public_keys of opnsense_ipsec_auth_local and opnsense_ipsec_auth_remote) reference a key pair by its UUID, so reference it by .id, which lets Terraform detach it before deleting it. Core does not refuse to delete a key pair that an entry still references: it unlinks the key pair's {uuid}.pem on the next reload and the tunnel fails.
 ---
 
 # opnsense_ipsec_key_pair (Resource)
 
 IPsec key pairs, used by connections that authenticate with public keys (`pubkey`). Import takes the UUID of the key pair (the `uuid` of `/api/ipsec/key_pairs/search_item` entries).
 
-The private key is sensitive: it is stored in the Terraform state, so supply it from a secret store and keep the state protected. Core returns the private key on read, so a key changed outside Terraform shows as a diff. Keys are compared after normalising line endings and the whitespace around each line, so a pasted or imported key plans no diff. Core checks that the private key belongs to the public key and rejects the write when it does not.
+The private key is sensitive: it is stored in the Terraform state, so supply it from a secret store and keep the state protected. `private_key` must be set explicitly, to `""` for a key pair that holds only a peer's public key (core allows those), so that omitting it never clears a live key. Core returns the private key on read, so a key changed outside Terraform shows as a diff. Keys are compared after normalising line endings and the whitespace around each line, so a pasted or imported key plans no diff. Core checks that the private key belongs to the public key and rejects the write when it does not.
 
-Core does not refuse to delete a key pair that a connection's local or remote authentication still lists in `public_keys`: the key pair is removed and the reference is left dangling, so detach the key pair from its authentication entries first.
+Authentication entries (`public_keys` of `opnsense_ipsec_auth_local` and `opnsense_ipsec_auth_remote`) reference a key pair by its UUID, so reference it by `.id`, which lets Terraform detach it before deleting it. Core does not refuse to delete a key pair that an entry still references: it unlinks the key pair's `{uuid}.pem` on the next reload and the tunnel fails.
 
 ## Example Usage
 
@@ -39,9 +39,12 @@ resource "opnsense_ipsec_key_pair" "site_b" {
 ### Required
 
 - `key_type` (String) Type of the key pair: `rsa` or `ecdsa`.
-- `name` (String) Name of the key pair; the authentication entries list key pairs by it.
-- `private_key` (String, Sensitive) Private key in PEM format that belongs to `public_key`, including the `-----BEGIN ...-----` and `-----END ...-----` lines. Sensitive; stored in the state.
-- `public_key` (String) Public key in X.509 (PEM) format, including the `-----BEGIN ...-----` and `-----END ...-----` lines.
+- `name` (String) Name of the key pair.
+
+### Optional
+
+- `private_key` (String, Sensitive) Private key in PEM format that belongs to `public_key`, including the `-----BEGIN ...-----` and `-----END ...-----` lines. Sensitive; stored in the state. Required in the configuration; set it to `""` for a key pair that holds only a peer's public key.
+- `public_key` (String) Public key in X.509 (PEM) format, including the `-----BEGIN ...-----` and `-----END ...-----` lines. Required.
 
 ### Read-Only
 

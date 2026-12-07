@@ -19,6 +19,7 @@ import (
 var _ resource.Resource = &keyPairResource{}
 var _ resource.ResourceWithConfigure = &keyPairResource{}
 var _ resource.ResourceWithImportState = &keyPairResource{}
+var _ resource.ResourceWithValidateConfig = &keyPairResource{}
 
 func newKeyPairResource() resource.Resource {
 	return &keyPairResource{}
@@ -199,4 +200,27 @@ func (r *keyPairResource) ImportState(ctx context.Context, req resource.ImportSt
 	}
 
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// ValidateConfig requires both keys to be set explicitly. They are optional in
+// the schema only so the plan can keep the stored text (see pemSemanticPlan);
+// an omitted private_key would otherwise plan empty and clear the live one.
+// Unknown values are not judged.
+func (r *keyPairResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var pub, priv pemValue
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("public_key"), &pub)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("private_key"), &priv)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if pub.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("public_key"), "Missing required argument",
+			"The argument \"public_key\" is required, but no definition was found.")
+	} else if !pub.IsUnknown() && normalizePEM(pub.ValueString()) == "" {
+		resp.Diagnostics.AddAttributeError(path.Root("public_key"), "Invalid public key", "The public key must not be empty.")
+	}
+	if priv.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("private_key"), "Missing private key",
+			"Set private_key explicitly; use \"\" for a public-key-only pair.")
+	}
 }

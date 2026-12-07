@@ -36,7 +36,7 @@ resource "opnsense_routing_gateway_group" "wan" {
 
 ### Required
 
-- `members` (Attributes Set) Gateways in the group with their tier. The order does not matter. (see [below for nested schema](#nestedatt--members))
+- `members` (Attributes Set) Gateways in the group with their tier. The order does not matter. At least one member must be in tier 1 (core can't clear tier 1 once set), and a gateway can be in one tier only. (see [below for nested schema](#nestedatt--members))
 - `name` (String) Group name: 1 to 32 characters of `a-zA-Z0-9_-`, and not the name of a gateway. Changing it replaces the group.
 
 ### Optional

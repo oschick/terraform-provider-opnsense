@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
+	"github.com/browningluke/opnsense-go/pkg/errs"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
 	routinglib "github.com/browningluke/opnsense-go/pkg/routing"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -156,7 +157,14 @@ type fakeGroupCore struct {
 	paths  []string
 }
 
+// liveSearch is the search listing for liveGroup: the stored tier values.
+const liveSearch = `{"rows":[{"uuid":"` + testGroupID + `","name":"WAN_GW_Group","item":"WAN_GW,WAN2_GW","item2":"LTE_GW","item3":"","item4":"","item5":"","trigger":"downloss"}],"rowCount":1}`
+
 func newFakeGroupResource(t *testing.T, getBody string) (*gatewayGroupResource, *fakeGroupCore) {
+	return newFakeGroupResourceWithSearch(t, getBody, liveSearch)
+}
+
+func newFakeGroupResourceWithSearch(t *testing.T, getBody, searchBody string) (*gatewayGroupResource, *fakeGroupCore) {
 	t.Helper()
 	core := &fakeGroupCore{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +175,8 @@ func newFakeGroupResource(t *testing.T, getBody string) (*gatewayGroupResource, 
 		switch r.URL.Path {
 		case "/api/routing/group_settings/get/" + testGroupID:
 			_, _ = io.WriteString(w, getBody)
+		case "/api/routing/group_settings/search":
+			_, _ = io.WriteString(w, searchBody)
 		case "/api/routing/group_settings/add", "/api/routing/group_settings/set/" + testGroupID:
 			body, _ := io.ReadAll(r.Body)
 			var wrapped map[string]map[string]any
@@ -232,4 +242,47 @@ func TestGatewayGroupReadNotFoundRemovesResource(t *testing.T) {
 	r.Read(ctx, resource.ReadRequest{State: state}, resp)
 	assert.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	assert.True(t, resp.State.Raw.IsNull(), "the resource is removed from state")
+}
+
+// A disabled or interface-less gateway is not among the options the get
+// endpoint offers, so it reads as unselected there; the stored value in the
+// search row still names it, and the read-back must keep it.
+func TestGatewayGroupReadKeepsMemberMissingFromOptions(t *testing.T) {
+	const getWithoutLTE = `{"gateway_group":{"name":"WAN_GW_Group",
+	"item":{"WAN_GW":{"value":"WAN_GW","selected":1},"WAN2_GW":{"value":"WAN2_GW","selected":1}},
+	"item2":{"WAN_GW":{"value":"WAN_GW","selected":0},"WAN2_GW":{"value":"WAN2_GW","selected":0}},
+	"item3":{},"item4":{},"item5":{},
+	"trigger":{"downloss":{"value":"Packet Loss","selected":1}},
+	"poolopts":{"round-robin sticky-address":{"value":"x","selected":1}},"descr":"uplinks"}}`
+	r, _ := newFakeGroupResource(t, getWithoutLTE)
+	got, err := r.readBack(context.Background(), testGroupID)
+	require.NoError(t, err)
+	want := baseGroupModel(t)
+	assert.True(t, want.Members.Equal(got.Members), "members %s", got.Members)
+}
+
+func TestGatewayGroupReadMissingSearchRowIsNotFound(t *testing.T) {
+	r, _ := newFakeGroupResourceWithSearch(t, liveGroup, `{"rows":[],"rowCount":0}`)
+	_, err := r.readBack(context.Background(), testGroupID)
+	var nf *errs.NotFoundError
+	require.ErrorAs(t, err, &nf)
+}
+
+func TestGatewayGroupValidateConfig(t *testing.T) {
+	s := gatewayGroupResourceSchema()
+	r := &gatewayGroupResource{}
+	check := func(members types.Set) bool {
+		m := baseGroupModel(t)
+		m.Members = members
+		state := tfsdk.State{Schema: s}
+		require.False(t, state.Set(context.Background(), &m).HasError())
+		resp := &resource.ValidateConfigResponse{}
+		r.ValidateConfig(context.Background(), resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: s, Raw: state.Raw}}, resp)
+		return resp.Diagnostics.HasError()
+	}
+	assert.False(t, check(memberSet(t, "a", 1, "b", 2)))
+	assert.True(t, check(memberSet(t, "a", 2)), "tier 1 empty")
+	assert.True(t, check(memberSet(t)), "no members")
+	assert.True(t, check(memberSet(t, "a", 1, "a", 2)), "same gateway in two tiers")
+	assert.False(t, check(memberSet(t, "a", 1, "b", 1, "c", 3)))
 }

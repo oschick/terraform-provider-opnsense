@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/errs"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	routinglib "github.com/browningluke/opnsense-go/pkg/routing"
 	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -20,6 +22,7 @@ import (
 var _ resource.Resource = &gatewayGroupResource{}
 var _ resource.ResourceWithConfigure = &gatewayGroupResource{}
 var _ resource.ResourceWithImportState = &gatewayGroupResource{}
+var _ resource.ResourceWithValidateConfig = &gatewayGroupResource{}
 
 func newGatewayGroupResource() resource.Resource {
 	return &gatewayGroupResource{}
@@ -58,17 +61,45 @@ func (r *gatewayGroupResource) Configure(ctx context.Context, req resource.Confi
 
 // readBack fetches the live object after a write. The library controller has
 // already reconfigured the service as part of the write.
+//
+// The get endpoint offers each tier's options from the active gateways only, so
+// a disabled member reads as absent there. The tiers therefore come from the
+// search rows, which carry the stored values.
 func (r *gatewayGroupResource) readBack(ctx context.Context, id string) (*gatewayGroupResourceModel, error) {
 	live, err := r.client.Routing().GetGatewayGroup(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+	rows, err := r.client.Routing().GatewayGroupSearch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var stored *routinglib.GatewayGroupSearchRow
+	for i := range rows.Rows {
+		if rows.Rows[i].Id == id {
+			stored = &rows.Rows[i]
+			break
+		}
+	}
+	if stored == nil {
+		return nil, &errs.NotFoundError{}
+	}
+	live.Tier1, live.Tier2, live.Tier3 = splitTier(stored.Tier1), splitTier(stored.Tier2), splitTier(stored.Tier3)
+	live.Tier4, live.Tier5 = splitTier(stored.Tier4), splitTier(stored.Tier5)
+
 	model, diags := convertGatewayGroupStructToSchema(live)
 	if diags.HasError() {
 		return nil, diagsError(diags)
 	}
 	model.Id = types.StringValue(id)
 	return model, nil
+}
+
+func splitTier(s string) api.SelectedMapList {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
 }
 
 func diagsError(diags diag.Diagnostics) error {
@@ -204,4 +235,44 @@ func (r *gatewayGroupResource) ImportState(ctx context.Context, req resource.Imp
 	}
 
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+}
+
+// ValidateConfig mirrors what core can't do for us: tier 1 can never be
+// cleared once set (core ignores an empty tier 1), so it must hold a member,
+// and the tiers are exclusive, so a gateway sits in one tier only. Unknown
+// values are not judged.
+func (r *gatewayGroupResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data gatewayGroupResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() || data.Members.IsNull() || data.Members.IsUnknown() {
+		return
+	}
+
+	var members []gatewayGroupMember
+	resp.Diagnostics.Append(data.Members.ElementsAs(ctx, &members, false)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	tierOf := map[string]int64{}
+	tier1, unknown := false, false
+	for _, m := range members {
+		if m.Gateway.IsUnknown() || m.Tier.IsUnknown() {
+			unknown = true
+			continue
+		}
+		if m.Tier.ValueInt64() == 1 {
+			tier1 = true
+		}
+		if prev, ok := tierOf[m.Gateway.ValueString()]; ok && prev != m.Tier.ValueInt64() {
+			resp.Diagnostics.AddAttributeError(path.Root("members"), "Gateway in two tiers",
+				fmt.Sprintf("Gateway %q is listed in tier %d and tier %d; a gateway belongs to one tier.",
+					m.Gateway.ValueString(), prev, m.Tier.ValueInt64()))
+		}
+		tierOf[m.Gateway.ValueString()] = m.Tier.ValueInt64()
+	}
+	if !tier1 && !unknown {
+		resp.Diagnostics.AddAttributeError(path.Root("members"), "Tier 1 is empty",
+			"At least one member must be in tier 1: core can't clear tier 1 once it is set, so a group without a tier 1 member can't be applied.")
+	}
 }

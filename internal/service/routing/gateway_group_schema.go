@@ -7,6 +7,7 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/routing"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -60,8 +61,9 @@ func gatewayGroupResourceSchema() schema.Schema {
 				},
 			},
 			"members": schema.SetNestedAttribute{
-				MarkdownDescription: "Gateways in the group with their tier. The order does not matter.",
+				MarkdownDescription: "Gateways in the group with their tier. The order does not matter. At least one member must be in tier 1 (core can't clear tier 1 once set), and a gateway can be in one tier only.",
 				Required:            true,
+				Validators:          []validator.Set{setvalidator.SizeAtLeast(1)},
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"gateway": schema.StringAttribute{

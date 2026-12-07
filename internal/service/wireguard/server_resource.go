@@ -55,6 +55,9 @@ func (r *serverResource) Configure(ctx context.Context, req resource.ConfigureRe
 }
 
 func (r *serverResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	peerWriteMu.Lock()
+	defer peerWriteMu.Unlock()
+
 	var data *serverResourceModel
 
 	// Read Terraform plan data into the model
@@ -175,6 +178,9 @@ func (r *serverResource) Read(ctx context.Context, req resource.ReadRequest, res
 }
 
 func (r *serverResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	peerWriteMu.Lock()
+	defer peerWriteMu.Unlock()
+
 	var data *serverResourceModel
 
 	// Read Terraform plan data into the model
@@ -205,6 +211,9 @@ func (r *serverResource) Update(ctx context.Context, req resource.UpdateRequest,
 }
 
 func (r *serverResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	peerWriteMu.Lock()
+	defer peerWriteMu.Unlock()
+
 	var data *serverResourceModel
 
 	// Read Terraform prior state data into the model

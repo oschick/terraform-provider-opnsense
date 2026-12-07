@@ -9,6 +9,7 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/acmeclient"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/auth"
+	"github.com/browningluke/terraform-provider-opnsense/internal/service/dhcrelay"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/diagnostics"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/dnsmasq"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/firewall"
@@ -28,6 +29,7 @@ import (
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/trafficshaper"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/trust"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/tunables"
+	"github.com/browningluke/terraform-provider-opnsense/internal/service/udpbroadcastrelay"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/unbound"
 	"github.com/browningluke/terraform-provider-opnsense/internal/service/wireguard"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -372,6 +374,7 @@ func (p *opnsenseProvider) Resources(ctx context.Context) []func() resource.Reso
 	controllers := [][]func() resource.Resource{
 		acmeclient.Resources(ctx),
 		auth.Resources(ctx),
+		dhcrelay.Resources(ctx),
 		diagnostics.Resources(ctx),
 		dnsmasq.Resources(ctx),
 		firewall.Resources(ctx),
@@ -391,6 +394,7 @@ func (p *opnsenseProvider) Resources(ctx context.Context) []func() resource.Reso
 		trafficshaper.Resources(ctx),
 		trust.Resources(ctx),
 		tunables.Resources(ctx),
+		udpbroadcastrelay.Resources(ctx),
 		unbound.Resources(ctx),
 		wireguard.Resources(ctx),
 	}

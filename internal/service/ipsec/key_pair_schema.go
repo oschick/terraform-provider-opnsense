@@ -61,10 +61,12 @@ func keyPairResourceSchema() schema.Schema {
 			"key_size": schema.Int64Attribute{
 				MarkdownDescription: "Size of the key in bits, computed by core.",
 				Computed:            true,
+				PlanModifiers:       []planmodifier.Int64{keyDerivedInt64{}},
 			},
 			"fingerprint": schema.StringAttribute{
 				MarkdownDescription: "SHA-1 fingerprint of the public key, computed by core.",
 				Computed:            true,
+				PlanModifiers:       []planmodifier.String{keyDerivedString{}},
 			},
 			"id": schema.StringAttribute{
 				Description: "UUID of the resource.",

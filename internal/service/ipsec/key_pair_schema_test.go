@@ -18,6 +18,7 @@ import (
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/stretchr/testify/assert"
@@ -257,4 +258,48 @@ func TestKeyPairReadNotFoundRemovesResource(t *testing.T) {
 	_, err := r.readBack(ctx, testKeyPairID)
 	var nf *errs.NotFoundError
 	require.ErrorAs(t, err, &nf)
+}
+
+func TestKeyPairDerivedFieldsPlan(t *testing.T) {
+	ctx := context.Background()
+	s := keyPairResourceSchema()
+	run := func(mutate func(*keyPairResourceModel)) (types.Int64, types.String) {
+		prior := baseKeyPairModel()
+		state := tfsdk.State{Schema: s}
+		require.False(t, state.Set(ctx, &prior).HasError())
+		next := baseKeyPairModel()
+		mutate(&next)
+		next.KeySize, next.Fingerprint = types.Int64Unknown(), types.StringUnknown()
+		plan := tfsdk.Plan{Schema: s}
+		require.False(t, plan.Set(ctx, &next).HasError())
+
+		ireq := planmodifier.Int64Request{Plan: plan, State: state, PlanValue: types.Int64Unknown(), StateValue: prior.KeySize}
+		iresp := &planmodifier.Int64Response{PlanValue: types.Int64Unknown()}
+		keyDerivedInt64{}.PlanModifyInt64(ctx, ireq, iresp)
+		sreq := planmodifier.StringRequest{Plan: plan, State: state, PlanValue: types.StringUnknown(), StateValue: prior.Fingerprint}
+		sresp := &planmodifier.StringResponse{PlanValue: types.StringUnknown()}
+		keyDerivedString{}.PlanModifyString(ctx, sreq, sresp)
+		return iresp.PlanValue, sresp.PlanValue
+	}
+
+	size, fp := run(func(m *keyPairResourceModel) {
+		m.Name = types.StringValue("renamed")
+		m.PublicKey = newPEMValue(testPub + "\r\n")
+	})
+	assert.Equal(t, int64(2048), size.ValueInt64(), "name or whitespace changes keep the computed size")
+	assert.Equal(t, "aa:bb:cc", fp.ValueString())
+
+	for name, mutate := range map[string]func(*keyPairResourceModel){
+		"key type": func(m *keyPairResourceModel) { m.KeyType = types.StringValue("ecdsa") },
+		"public key": func(m *keyPairResourceModel) {
+			m.PublicKey = newPEMValue("-----BEGIN PUBLIC KEY-----\nOTHER\n-----END PUBLIC KEY-----")
+		},
+		"private key": func(m *keyPairResourceModel) {
+			m.PrivateKey = newPEMValue("-----BEGIN PRIVATE KEY-----\nOTHER\n-----END PRIVATE KEY-----")
+		},
+	} {
+		size, fp := run(mutate)
+		assert.True(t, size.IsUnknown(), name)
+		assert.True(t, fp.IsUnknown(), name)
+	}
 }

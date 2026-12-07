@@ -110,7 +110,7 @@ func settingsResourceSchema() schema.Schema {
 				Optional:    true,
 				ElementType: types.StringType,
 				MarkdownDescription: "Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. " +
-					"Optional: leave it out, or empty, for a model whose `set` applies itself (for example `core/firmware`); " +
+					"Leave it out, or empty, for a model whose `set` applies itself (for example `core/firmware`); " +
 					"the resource then calls nothing after the write. " +
 					"Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, " +
 					"and answer `{\"status\":\"ok\"}` or a `result` that names no failure.",

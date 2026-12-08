@@ -21,8 +21,9 @@ var coreInterfaces = map[string]bool{"wan": true, "lan": true, "wwan": true}
 var assignmentKeyRe = regexp.MustCompile(`^(wan|lan|wwan|opt[0-9]+)$`)
 
 // deviceNameRe matches FreeBSD interface names as OPNsense uses them, e.g.
-// vtnet0, igb1, vlan0.20, vlan01, qinq0.3.4, lagg0, wg1.
-var deviceNameRe = regexp.MustCompile(`^[a-z][a-z_]*[0-9]+(\.[0-9]+)*$`)
+// vtnet0, igb1, vlan0.20, vlan01, qinq0.3.4, lagg0, wg1, and the legacy VLAN
+// form vtnet0_vlan17.
+var deviceNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*[0-9]+(\.[0-9]+)*$`)
 
 // ValidProtectedEntry reports whether s is an interface key or a device name.
 // Anything else (an uppercase description, a typo with spaces) would never

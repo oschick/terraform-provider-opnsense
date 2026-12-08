@@ -124,7 +124,7 @@ func (p *opnsenseProvider) Schema(ctx context.Context, req provider.SchemaReques
 				Optional:            true,
 			},
 			"protected_interfaces": schema.ListAttribute{
-				MarkdownDescription: "Interface keys (`wan`, `lan`, `wwan`, `optN`) and device names (e.g. `vtnet0`, `vlan0.20`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the key of the interface that carries the provider's own API path, its device, and that device's parent (trunk) device. Any other form of entry is rejected, and an entry that matches no live interface or device gives a warning. Not read from the environment.",
+				MarkdownDescription: "Interface keys (`wan`, `lan`, `wwan`, `optN`) and device names (e.g. `vtnet0`, `vlan0.20`, `vtnet0_vlan17`) that `opnsense_interfaces_assignment` refuses to import, read, create, change or delete. List the key of the interface that carries the provider's own API path, its device, and that device's parent (trunk) device. Any other form of entry is rejected, and an entry that matches no live interface or device gives a warning. Not read from the environment.",
 				Optional:            true,
 				ElementType:         types.StringType,
 			},
@@ -232,7 +232,7 @@ func (p *opnsenseProvider) Configure(ctx context.Context, req provider.Configure
 			resp.Diagnostics.AddAttributeError(
 				path.Root("protected_interfaces"),
 				"Invalid protected interface",
-				fmt.Sprintf("%q is neither an interface key (wan, lan, wwan, optN) nor a device name such as vtnet0 or vlan0.20. Keys and devices are lowercase.", p),
+				fmt.Sprintf("%q is neither an interface key (wan, lan, wwan, optN) nor a device name such as vtnet0, vlan0.20 or vtnet0_vlan17. Keys and devices are lowercase.", p),
 			)
 		}
 	}

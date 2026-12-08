@@ -152,6 +152,7 @@ func TestValidProtectedEntry(t *testing.T) {
 	for s, ok := range map[string]bool{
 		"wan": true, "lan": true, "wwan": true, "opt3": true, "vtnet0": true, "igb1": true,
 		"vlan0.20": true, "vlan01": true, "qinq0.3.4": true, "lagg0": true, "wg1": true,
+		"vtnet0_vlan17": true, "lagg0_vlan100": true, "vtnet0_vlan": false, "vtnet0_": false,
 		"WAN": false, "Lan": false, "vtnet 0": false, "": false, "opt": false, "vtnet": false,
 		"vlan0.": false, "LAN_MGMT": false, "0vtnet": false, "vtnet0,vtnet1": false,
 	} {

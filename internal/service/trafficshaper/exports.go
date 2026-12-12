@@ -10,5 +10,6 @@ func Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		newPipeResource,
 		newQueueResource,
+		newRuleResource,
 	}
 }

@@ -13,6 +13,8 @@ import (
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/browningluke/opnsense-go/pkg/opnsense"
+	"github.com/browningluke/terraform-provider-opnsense/internal/tools"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -65,6 +67,17 @@ func queueModel() queueResourceModel {
 	}
 }
 
+func ruleModel() ruleResourceModel {
+	return ruleResourceModel{
+		Enabled: types.BoolValue(true), Sequence: types.Int64Value(10), Interface: types.StringValue("wan"),
+		Proto: types.StringValue("tcp"), Source: tools.StringSliceToSet([]string{"192.0.2.10/32", "198.51.100.0/24"}),
+		SourceNot: types.BoolValue(true), SrcPort: types.StringValue("1024-65535"),
+		Destination: tools.StringSliceToSet([]string{"any"}), DestinationNot: types.BoolValue(false),
+		DstPort: types.StringValue("443"), Direction: types.StringValue("in"), Target: types.StringValue(testPipeID),
+		Description: types.StringValue("bulk"), Id: types.StringValue(testID),
+	}
+}
+
 func TestPipeModelRoundTrips(t *testing.T) {
 	for name, m := range map[string]pipeResourceModel{"all fields": pipeModel(), "unset optionals": pipeMinimal()} {
 		assert.Equal(t, &m, convertPipeStructToSchema(convertPipeSchemaToStruct(&m), testID), name)
@@ -77,6 +90,16 @@ func TestQueueModelRoundTrips(t *testing.T) {
 	assert.Equal(t, &m, convertQueueStructToSchema(convertQueueSchemaToStruct(&m), testID))
 	m.Buckets, m.CodelTarget, m.CodelInterval = types.Int64Null(), types.Int64Null(), types.Int64Null()
 	assert.Equal(t, &m, convertQueueStructToSchema(convertQueueSchemaToStruct(&m), testID))
+}
+
+func TestRuleModelRoundTrips(t *testing.T) {
+	m := ruleModel()
+	sent := convertRuleSchemaToStruct(&m)
+	assert.ElementsMatch(t, []string{"192.0.2.10/32", "198.51.100.0/24"}, []string(sent.Source), "the set goes out as a list")
+	assert.Equal(t, testPipeID, sent.Target.String(), "the target relation goes out as the UUID")
+	assert.Equal(t, &m, convertRuleStructToSchema(sent, testID))
+	m.Direction = types.StringValue("") // both directions
+	assert.Equal(t, &m, convertRuleStructToSchema(convertRuleSchemaToStruct(&m), testID))
 }
 
 // TestDefaultsMatchCoreXML pins every static default to the values core's TrafficShaper.xml (stable/26.7) declares.
@@ -100,10 +123,21 @@ func TestDefaultsMatchCoreXML(t *testing.T) {
 		"codel_ecn_enable": false,      // line 193
 		"pie_enable":       false,      // line 197
 	}
+	ruleXML := map[string]any{
+		"enabled":         true,            // rules.rule.enabled, line 217
+		"proto":           "ip",            // line 243
+		"source":          []string{"any"}, // line 267
+		"source_not":      false,           // line 271
+		"src_port":        "any",           // line 278
+		"destination":     []string{"any"}, // line 282
+		"destination_not": false,           // line 286
+		"dst_port":        "any",           // line 293
+		"direction":       "",              // lines 321-327 declare no <Default>: both directions
+	}
 	for name, tt := range map[string]struct {
 		s    schema.Schema
 		want map[string]any
-	}{"pipe": {pipeResourceSchema(), pipeXML}, "queue": {queueResourceSchema(), queueXML}} {
+	}{"pipe": {pipeResourceSchema(), pipeXML}, "queue": {queueResourceSchema(), queueXML}, "rule": {ruleResourceSchema(), ruleXML}} {
 		got := map[string]any{}
 		for attr, a := range tt.s.Attributes {
 			switch a := a.(type) {
@@ -118,6 +152,12 @@ func TestDefaultsMatchCoreXML(t *testing.T) {
 					resp := &defaults.StringResponse{}
 					a.Default.DefaultString(ctx, defaults.StringRequest{}, resp)
 					got[attr] = resp.PlanValue.ValueString()
+				}
+			case schema.SetAttribute:
+				if a.Default != nil {
+					resp := &defaults.SetResponse{}
+					a.Default.DefaultSet(ctx, defaults.SetRequest{}, resp)
+					got[attr] = tools.SetToStringSlice(resp.PlanValue)
 				}
 			case schema.Int64Attribute:
 				if a.Default != nil {
@@ -139,6 +179,7 @@ func TestSchemaShape(t *testing.T) {
 	}{
 		"pipe":  {pipeResourceSchema(), []string{"bandwidth", "description"}},
 		"queue": {queueResourceSchema(), []string{"pipe", "description"}},
+		"rule":  {ruleResourceSchema(), []string{"interface", "sequence", "target", "description"}},
 	} {
 		require.False(t, tt.s.ValidateImplementation(ctx).HasError(), name)
 		var required []string
@@ -148,8 +189,9 @@ func TestSchemaShape(t *testing.T) {
 			}
 		}
 		assert.ElementsMatch(t, tt.required, required, name)
-		num := tt.s.Attributes["number"].(schema.Int64Attribute)
-		assert.True(t, num.IsComputed() && !num.IsOptional() && !num.IsRequired(), "%s.number is computed only", name)
+		if num, ok := tt.s.Attributes["number"].(schema.Int64Attribute); ok { // rules have no number
+			assert.True(t, num.IsComputed() && !num.IsOptional() && !num.IsRequired(), "%s.number is computed only", name)
+		}
 	}
 }
 
@@ -162,6 +204,50 @@ func TestPipeRelationValidator(t *testing.T) {
 	resp := &validator.StringResponse{}
 	uuidValue{}.ValidateString(ctx, validator.StringRequest{ConfigValue: types.StringUnknown()}, resp)
 	assert.False(t, resp.Diagnostics.HasError(), "a pipe id known only after apply passes")
+}
+
+func TestRuleNetworkValidator(t *testing.T) {
+	ctx := context.Background()
+	set := ruleResourceSchema().Attributes["source"].(schema.SetAttribute)
+	check := func(v string) bool { // reports whether the entry is rejected
+		resp := &validator.SetResponse{}
+		elems := []attr.Value{types.StringValue(v)}
+		for _, val := range set.Validators {
+			val.ValidateSet(ctx, validator.SetRequest{Path: path.Root("source"), ConfigValue: types.SetValueMust(types.StringType, elems)}, resp)
+		}
+		return resp.Diagnostics.HasError()
+	}
+	for _, ok := range []string{"any", "192.0.2.10/32", "10.0.0.0/8", "2001:db8::/32", "2001:db8::1/128"} {
+		assert.False(t, check(ok), ok)
+	}
+	for _, bad := range []string{"", "lan_hosts", "LAN", "192.0.2.10", "192.0.2.010/32", "2001:DB8::/32", "2001:0db8::/32", "192.0.2.10/33", "Any"} {
+		assert.True(t, check(bad), "%q", bad)
+	}
+	resp := &validator.StringResponse{}
+	networkValue{}.ValidateString(ctx, validator.StringRequest{ConfigValue: types.StringUnknown()}, resp)
+	assert.False(t, resp.Diagnostics.HasError(), "a value known only after apply passes")
+}
+
+func TestRuleScalarValidators(t *testing.T) {
+	ctx := context.Background()
+	s := ruleResourceSchema()
+	str := func(name string) []validator.String { return s.Attributes[name].(schema.StringAttribute).Validators }
+	assert.False(t, validate(ctx, str("proto"), "tcp_ack_not"))
+	assert.True(t, validate(ctx, str("proto"), "any"))
+	for _, d := range []string{"", "in", "out"} {
+		assert.False(t, validate(ctx, str("direction"), d), d)
+	}
+	assert.True(t, validate(ctx, str("direction"), "both"))
+	assert.False(t, validate(ctx, str("target"), testPipeID))
+	assert.True(t, validate(ctx, str("target"), "bulk"))
+	seq := s.Attributes["sequence"].(schema.Int64Attribute).Validators
+	for v, bad := range map[int64]bool{0: true, 1: false, 1000000: false, 1000001: true} {
+		resp := &validator.Int64Response{}
+		for _, val := range seq {
+			val.ValidateInt64(ctx, validator.Int64Request{Path: path.Root("sequence"), ConfigValue: types.Int64Value(v)}, resp)
+		}
+		assert.Equal(t, bad, resp.Diagnostics.HasError(), "%d", v)
+	}
 }
 
 func validate(ctx context.Context, vs []validator.String, v string) (failed bool) {
@@ -184,7 +270,10 @@ type fakeCore struct {
 	paths   []string
 }
 
-var selectedKeys = map[string]bool{"bandwidthMetric": true, "mask": true, "scheduler": true, "pipe": true}
+var selectedKeys = map[string]bool{
+	"bandwidthMetric": true, "mask": true, "scheduler": true, "pipe": true,
+	"interface": true, "proto": true, "direction": true, "target": true, "source": true, "destination": true,
+}
 
 func newFake(t *testing.T, wrapper string, seed map[string]any) (*fakeCore, opnsense.Client) {
 	t.Helper()
@@ -225,7 +314,11 @@ func newFake(t *testing.T, wrapper string, seed map[string]any) (*fakeCore, opns
 			out := map[string]any{}
 			for k, v := range f.stored {
 				if selectedKeys[k] {
-					out[k] = map[string]any{v.(string): map[string]any{"value": "x", "selected": 1}}
+					sel := map[string]any{}
+					for _, key := range strings.Split(v.(string), ",") { // a list is stored comma-joined
+						sel[key] = map[string]any{"value": "x", "selected": 1}
+					}
+					out[k] = sel
 				} else {
 					out[k] = v
 				}
@@ -377,6 +470,66 @@ func TestQueueCreateUpdateDeleteRoundTrip(t *testing.T) {
 	assert.Contains(t, core.paths, "POST /api/trafficshaper/settings/delQueue/"+testID)
 }
 
+func newRule(client opnsense.Client) *ruleResource {
+	r := newRuleResource().(*ruleResource)
+	r.client = client
+	return r
+}
+
+func TestRuleCreateUpdateDeleteRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	core, client := newFake(t, "rule", nil)
+	r := newRule(client)
+	s := ruleResourceSchema()
+
+	m := ruleModel()
+	m.Id = types.StringUnknown()
+	resp := runCreate(t, r, s, &m)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	var got ruleResourceModel
+	require.False(t, resp.State.Get(ctx, &got).HasError())
+	want := ruleModel()
+	assert.Equal(t, want, got)
+	assert.Equal(t, testPipeID, core.posts[0]["target"], "the target is posted as the UUID")
+	assert.Equal(t, "192.0.2.10/32,198.51.100.0/24", core.posts[0]["source"], "networks go out comma-joined")
+	assert.Equal(t, "10", core.posts[0]["sequence"])
+	assert.Equal(t, "1", core.posts[0]["source_not"])
+	assert.Contains(t, core.paths, "POST /api/trafficshaper/service/reconfigure")
+
+	planned := want
+	planned.Destination = tools.StringSliceToSet([]string{"203.0.113.7/32"})
+	uresp := runUpdate(t, r, s, &want, &planned)
+	require.False(t, uresp.Diagnostics.HasError(), "%v", uresp.Diagnostics)
+	assert.Contains(t, core.paths, "POST /api/trafficshaper/settings/setRule/"+testID)
+	assert.Equal(t, "203.0.113.7/32", core.posts[1]["destination"])
+
+	state := tfsdk.State{Schema: s}
+	require.False(t, state.Set(ctx, &want).HasError())
+	dresp := &resource.DeleteResponse{State: state}
+	r.Delete(ctx, resource.DeleteRequest{State: state}, dresp)
+	require.False(t, dresp.Diagnostics.HasError())
+	assert.Contains(t, core.paths, "POST /api/trafficshaper/settings/delRule/"+testID)
+}
+
+func TestRuleReadBackMismatchNamesFieldsOnly(t *testing.T) {
+	fake, client := newFake(t, "rule", map[string]any{
+		"enabled": "1", "sequence": "10", "interface": "wan", "proto": "tcp", "source": "192.0.2.10/32", "source_not": "1",
+		"src_port": "1024-65535", "destination": "any", "destination_not": "0", "dst_port": "443", "direction": "in",
+		"target": testPipeID, "description": "bulk",
+	})
+	fake.noop = true
+	prior := ruleModel()
+	planned := prior
+	planned.Source = tools.StringSliceToSet([]string{"203.0.113.7/32"})
+	planned.Description = types.StringValue("renamed")
+	resp := runUpdate(t, newRule(client), ruleResourceSchema(), &prior, &planned)
+	require.True(t, resp.Diagnostics.HasError())
+	detail := resp.Diagnostics.Errors()[0].Detail()
+	assert.Contains(t, detail, "different values for: description, source;")
+	assert.NotContains(t, detail, "203.0.113.7")
+	assert.NotContains(t, detail, "renamed")
+}
+
 func TestCreateReadBackMismatchNamesFieldsOnlyAndKeepsID(t *testing.T) {
 	// OPNsense says "saved" but stores something else.
 	fake, client := newFake(t, "pipe", map[string]any{
@@ -446,6 +599,7 @@ func TestImportRequiresUUIDAndMakesNoAPICall(t *testing.T) {
 	}{
 		"pipe":  {newPipeResource(), pipeResourceSchema()},
 		"queue": {newQueueResource(), queueResourceSchema()},
+		"rule":  {newRuleResource(), ruleResourceSchema()},
 	} {
 		for id, wantErr := range map[string]bool{"": true, "wan": true, "not-a-uuid": true, testID: false} {
 			resp := &resource.ImportStateResponse{State: tfsdk.State{Schema: tt.s, Raw: tftypes.NewValue(tt.s.Type().TerraformType(context.Background()), nil)}}

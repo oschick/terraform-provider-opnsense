@@ -7,7 +7,7 @@ description: |-
   ~> Enabling the first object loads the shaper on the live firewall. While every pipe and queue is disabled or absent, the reconfigure is a no-op for live traffic. The first enabled pipe or queue loads the dnctl and ipfw kernel modules and reloads the firewall rules (plan it separately, see homelab-infra#1531).
   ~> Delete order follows references. A pipe that a queue refers to cannot be deleted. Refer to opnsense_trafficshaper_pipe.<name>.id from the queue so the queue is deleted first.
   ~> Writes are verified. After every write the provider reads the pipe back and fails when OPNsense returned different values for the mapped fields. Only the field names are reported.
-  -> Shaper rules are not provided. Assign traffic to a pipe or queue with shaper and reverse_shaper of the firewall filter rule, which also takes aliases.
+  -> Assign traffic with opnsense_trafficshaper_rule, or with shaper and reverse_shaper of the firewall filter rule, which also takes aliases.
   Attributes with a default in core carry the same static default here; the provider sends every attribute. An import of a pipe created outside Terraform therefore plans changes for defaulted attributes that differ.
 ---
 
@@ -21,7 +21,7 @@ Traffic shaper pipes of OPNsense core (dummynet, `dnctl`). Import takes the UUID
 
 ~> **Writes are verified.** After every write the provider reads the pipe back and fails when OPNsense returned different values for the mapped fields. Only the field names are reported.
 
--> **Shaper rules are not provided.** Assign traffic to a pipe or queue with `shaper` and `reverse_shaper` of the firewall filter rule, which also takes aliases.
+-> **Assign traffic with `opnsense_trafficshaper_rule`**, or with `shaper` and `reverse_shaper` of the firewall filter rule, which also takes aliases.
 
 Attributes with a default in core carry the same static default here; the provider sends every attribute. An import of a pipe created outside Terraform therefore plans changes for defaulted attributes that differ.
 

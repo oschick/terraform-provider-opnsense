@@ -91,7 +91,7 @@ func queueResourceSchema() schema.Schema {
 			"The first enabled pipe or queue loads the `dnctl` and `ipfw` kernel modules and reloads the firewall rules (plan it separately, see homelab-infra#1531).\n\n" +
 			"~> **Delete order follows references.** Refer to the pipe as `opnsense_trafficshaper_pipe.<name>.id`: the queue is then deleted before its pipe, and a pipe that a queue refers to cannot be deleted.\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the queue back and fails when OPNsense returned different values for the mapped fields. Only the field names are reported.\n\n" +
-			"-> **Shaper rules are not provided.** Assign traffic to a pipe or queue with `shaper` and `reverse_shaper` of the firewall filter rule, which also takes aliases.\n\n" +
+			"-> **Assign traffic with `opnsense_trafficshaper_rule`**, or with `shaper` and `reverse_shaper` of the firewall filter rule, which also takes aliases.\n\n" +
 			"Attributes with a default in core carry the same static default here; the provider sends every attribute. An import of a queue created outside Terraform therefore plans changes for defaulted attributes that differ.",
 
 		Attributes: map[string]schema.Attribute{

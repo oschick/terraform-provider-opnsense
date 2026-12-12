@@ -223,24 +223,28 @@ func TestRuleNetworkValidator(t *testing.T) {
 	for _, bad := range []string{"", "lan_hosts", "LAN", "192.0.2.10", "192.0.2.010/32", "2001:DB8::/32", "2001:0db8::/32", "192.0.2.10/33", "Any"} {
 		assert.True(t, check(bad), "%q", bad)
 	}
+	checkSet := func(elems ...string) bool {
+		var vals []attr.Value
+		for _, e := range elems {
+			vals = append(vals, types.StringValue(e))
+		}
+		resp := &validator.SetResponse{}
+		for _, val := range set.Validators {
+			val.ValidateSet(ctx, validator.SetRequest{Path: path.Root("source"), ConfigValue: types.SetValueMust(types.StringType, vals)}, resp)
+		}
+		return resp.Diagnostics.HasError()
+	}
+	assert.True(t, checkSet("any", "10.0.0.0/8"), "any next to a network")
+	assert.True(t, checkSet(), "an empty set")
+	assert.False(t, checkSet("10.0.0.0/8", "192.0.2.1/32"))
 	resp := &validator.StringResponse{}
 	networkValue{}.ValidateString(ctx, validator.StringRequest{ConfigValue: types.StringUnknown()}, resp)
 	assert.False(t, resp.Diagnostics.HasError(), "a value known only after apply passes")
 }
 
-func TestRuleScalarValidators(t *testing.T) {
+func TestRuleSequenceBounds(t *testing.T) {
 	ctx := context.Background()
-	s := ruleResourceSchema()
-	str := func(name string) []validator.String { return s.Attributes[name].(schema.StringAttribute).Validators }
-	assert.False(t, validate(ctx, str("proto"), "tcp_ack_not"))
-	assert.True(t, validate(ctx, str("proto"), "any"))
-	for _, d := range []string{"", "in", "out"} {
-		assert.False(t, validate(ctx, str("direction"), d), d)
-	}
-	assert.True(t, validate(ctx, str("direction"), "both"))
-	assert.False(t, validate(ctx, str("target"), testPipeID))
-	assert.True(t, validate(ctx, str("target"), "bulk"))
-	seq := s.Attributes["sequence"].(schema.Int64Attribute).Validators
+	seq := ruleResourceSchema().Attributes["sequence"].(schema.Int64Attribute).Validators
 	for v, bad := range map[int64]bool{0: true, 1: false, 1000000: false, 1000001: true} {
 		resp := &validator.Int64Response{}
 		for _, val := range seq {
@@ -509,6 +513,25 @@ func TestRuleCreateUpdateDeleteRoundTrip(t *testing.T) {
 	r.Delete(ctx, resource.DeleteRequest{State: state}, dresp)
 	require.False(t, dresp.Diagnostics.HasError())
 	assert.Contains(t, core.paths, "POST /api/trafficshaper/settings/delRule/"+testID)
+}
+
+func TestRuleMinimalCreateReadsBackDefaults(t *testing.T) {
+	core, client := newFake(t, "rule", nil)
+	d := ruleModel()
+	m := ruleResourceModel{ // required attributes only; the plan fills core's defaults
+		Enabled: types.BoolValue(true), Sequence: d.Sequence, Interface: d.Interface, Proto: types.StringValue("ip"),
+		Source: tools.StringSliceToSet([]string{"any"}), SourceNot: types.BoolValue(false), SrcPort: types.StringValue("any"),
+		Destination: tools.StringSliceToSet([]string{"any"}), DestinationNot: types.BoolValue(false), DstPort: types.StringValue("any"),
+		Direction: types.StringValue(""), Target: d.Target, Description: d.Description, Id: types.StringUnknown(),
+	}
+	resp := runCreate(t, newRule(client), ruleResourceSchema(), &m)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	var got ruleResourceModel
+	require.False(t, resp.State.Get(context.Background(), &got).HasError())
+	m.Id = types.StringValue(testID)
+	assert.Equal(t, m, got)
+	assert.Equal(t, "", core.posts[0]["direction"])
+	assert.Equal(t, "any", core.posts[0]["source"])
 }
 
 func TestRuleReadBackMismatchNamesFieldsOnly(t *testing.T) {

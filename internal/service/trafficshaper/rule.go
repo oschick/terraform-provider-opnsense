@@ -104,6 +104,27 @@ func (networkValue) ValidateString(ctx context.Context, req validator.StringRequ
 	}
 }
 
+// anyAlone rejects `any` next to other entries: core exempts only an exact `any` from network validation.
+type anyAlone struct{}
+
+func (anyAlone) Description(context.Context) string {
+	return "`any` cannot be combined with other entries"
+}
+
+func (v anyAlone) MarkdownDescription(ctx context.Context) string { return v.Description(ctx) }
+
+func (anyAlone) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() || len(req.ConfigValue.Elements()) < 2 {
+		return
+	}
+	for _, e := range req.ConfigValue.Elements() {
+		if v, ok := e.(types.String); ok && v.ValueString() == "any" {
+			resp.Diagnostics.AddAttributeError(req.Path, "Invalid network", "`any` cannot be combined with other entries.")
+			return
+		}
+	}
+}
+
 func networkSetAttr(description string) schema.SetAttribute {
 	return schema.SetAttribute{
 		MarkdownDescription: description + " Each entry is `any` or a lowercase canonical CIDR (a host as `/32`); aliases are not accepted. Core's default is `[\"any\"]`.", // lines 267, 282
@@ -111,13 +132,13 @@ func networkSetAttr(description string) schema.SetAttribute {
 		Optional:            true,
 		Computed:            true,
 		Default:             setdefault.StaticValue(types.SetValueMust(types.StringType, []attr.Value{types.StringValue("any")})),
-		Validators:          []validator.Set{setvalidator.ValueStringsAre(networkValue{})},
+		Validators:          []validator.Set{setvalidator.SizeAtLeast(1), setvalidator.ValueStringsAre(networkValue{}), anyAlone{}},
 	}
 }
 
 func portAttr(description string) schema.StringAttribute {
 	return schema.StringAttribute{
-		MarkdownDescription: description + " A port, a port range or `any`. Core's default is `any`.", // lines 278, 293
+		MarkdownDescription: description + " A port, a port range or `any`; service names must be lowercase. Core's default is `any`.", // lines 278, 293
 		Optional:            true,
 		Computed:            true,
 		Default:             stringdefault.StaticString("any"),
@@ -127,7 +148,7 @@ func portAttr(description string) schema.StringAttribute {
 func ruleResourceSchema() schema.Schema {
 	return schema.Schema{
 		MarkdownDescription: "Traffic shaper rules of OPNsense core (Firewall > Shaper > Rules, rendered as `ipfw`). A rule assigns matching traffic to a pipe or queue. Import takes the UUID of the rule.\n\n" +
-			"~> **Enabling any rule loads `ipfw` on the live firewall.** The first enabled rule loads the `ipfw` kernel module and reloads the firewall rules (plan it separately, see homelab-infra#1531).\n\n" +
+			"~> **Enabling any rule loads `ipfw` on the live firewall.** The first enabled rule loads the `ipfw` kernel module and reloads the firewall rules.\n\n" +
 			"~> **Delete order follows references.** Refer to the target as `opnsense_trafficshaper_pipe.<name>.id` or `opnsense_trafficshaper_queue.<name>.id`: rules are then deleted before queues, and queues before pipes. A pipe or queue that a rule refers to cannot be deleted.\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the rule back and fails when OPNsense returned different values for the mapped fields. Only the field names are reported.\n\n" +
 			"Rules are matched in `sequence` order. Source and destination take networks, not aliases; use the `shaper` fields of the firewall filter rule for aliases. " +

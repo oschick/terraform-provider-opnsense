@@ -4,7 +4,7 @@ page_title: "opnsense_trafficshaper_rule Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
   Traffic shaper rules of OPNsense core (Firewall > Shaper > Rules, rendered as ipfw). A rule assigns matching traffic to a pipe or queue. Import takes the UUID of the rule.
-  ~> Enabling any rule loads ipfw on the live firewall. The first enabled rule loads the ipfw kernel module and reloads the firewall rules (plan it separately, see homelab-infra#1531).
+  ~> Enabling any rule loads ipfw on the live firewall. The first enabled rule loads the ipfw kernel module and reloads the firewall rules.
   ~> Delete order follows references. Refer to the target as opnsense_trafficshaper_pipe.<name>.id or opnsense_trafficshaper_queue.<name>.id: rules are then deleted before queues, and queues before pipes. A pipe or queue that a rule refers to cannot be deleted.
   ~> Writes are verified. After every write the provider reads the rule back and fails when OPNsense returned different values for the mapped fields. Only the field names are reported.
   Rules are matched in sequence order. Source and destination take networks, not aliases; use the shaper fields of the firewall filter rule for aliases. Attributes with a default in core carry the same static default here; the provider sends every attribute. An import of a rule created outside Terraform therefore plans changes for defaulted attributes that differ.
@@ -14,7 +14,7 @@ description: |-
 
 Traffic shaper rules of OPNsense core (Firewall > Shaper > Rules, rendered as `ipfw`). A rule assigns matching traffic to a pipe or queue. Import takes the UUID of the rule.
 
-~> **Enabling any rule loads `ipfw` on the live firewall.** The first enabled rule loads the `ipfw` kernel module and reloads the firewall rules (plan it separately, see homelab-infra#1531).
+~> **Enabling any rule loads `ipfw` on the live firewall.** The first enabled rule loads the `ipfw` kernel module and reloads the firewall rules.
 
 ~> **Delete order follows references.** Refer to the target as `opnsense_trafficshaper_pipe.<name>.id` or `opnsense_trafficshaper_queue.<name>.id`: rules are then deleted before queues, and queues before pipes. A pipe or queue that a rule refers to cannot be deleted.
 
@@ -50,12 +50,12 @@ resource "opnsense_trafficshaper_rule" "bulk_down" {
 - `destination` (Set of String) Destination networks. Each entry is `any` or a lowercase canonical CIDR (a host as `/32`); aliases are not accepted. Core's default is `["any"]`.
 - `destination_not` (Boolean) Invert the destination match. Core's default is `false`.
 - `direction` (String) Direction of the traffic: `in`, `out`, or `""` for both.
-- `dst_port` (String) Destination port. A port, a port range or `any`. Core's default is `any`.
+- `dst_port` (String) Destination port. A port, a port range or `any`; service names must be lowercase. Core's default is `any`.
 - `enabled` (Boolean) Whether the rule is enabled. Core's default is `true`.
 - `proto` (String) Protocol to match. One of `ip`, `ip4`, `ip6`, `udp`, `tcp`, `tcp_ack`, `tcp_ack_not`, `icmp`, `ipv6-icmp`, `igmp`, `esp`, `ah`, `gre`. Core's default is `ip`.
 - `source` (Set of String) Source networks. Each entry is `any` or a lowercase canonical CIDR (a host as `/32`); aliases are not accepted. Core's default is `["any"]`.
 - `source_not` (Boolean) Invert the source match. Core's default is `false`.
-- `src_port` (String) Source port. A port, a port range or `any`. Core's default is `any`.
+- `src_port` (String) Source port. A port, a port range or `any`; service names must be lowercase. Core's default is `any`.
 
 ### Read-Only
 

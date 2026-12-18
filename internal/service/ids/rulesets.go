@@ -60,7 +60,7 @@ func rulesetsResourceSchema() schema.Schema {
 		Version: 1,
 		MarkdownDescription: "The enabled intrusion detection rulesets of OPNsense core, as one authoritative set. Declare it once per firewall. Import takes any ID.\n\n" +
 			"Create and update enable the listed rulesets, disable every other enabled ruleset, then download the rules (`ids/service/updateRules`) and wait for it. " +
-			"They fail when a listed ruleset has no downloaded file afterwards: core's downloader only logs a failed download. " +
+			"A listed ruleset without a downloaded file afterwards (core's downloader only logs a failed download) or a failed update is a warning: the toggles stay saved, read leaves out every ruleset without a file and the next plan retries the download. " +
 			"Delete disables the listed rulesets and runs the same update, which removes their files.\n\n" +
 			"~> **The download needs the internet.** The firewall fetches the rules from their publisher (for ET Open, rules.emergingthreats.net) and the update blocks until it is done.\n\n" +
 			"-> Policies (`opnsense_ids_policy`) match only the downloaded rules; make them depend on this resource.",
@@ -88,11 +88,11 @@ func (r *rulesetsResource) Configure(ctx context.Context, req resource.Configure
 	r.client = configureClient(req, resp)
 }
 
-// enabledOf returns the sorted filenames enabled in list.
-func enabledOf(list map[string]ids.Ruleset) []string {
+// enabledOf returns the sorted filenames enabled in list; withFile keeps only those with a downloaded file.
+func enabledOf(list map[string]ids.Ruleset, withFile bool) []string {
 	var out []string
 	for name, rs := range list {
-		if rs.Enabled == "1" {
+		if rs.Enabled == "1" && (!withFile || rs.ModifiedLocal != "") {
 			out = append(out, name)
 		}
 	}
@@ -100,13 +100,13 @@ func enabledOf(list map[string]ids.Ruleset) []string {
 	return out
 }
 
-// apply makes want the enabled set, downloads the rules and checks the result. toggled reports whether it got past
-// the checks that change nothing.
-func (r *rulesetsResource) apply(ctx context.Context, want []string) (toggled bool, err error) {
+// apply makes want the enabled set and downloads the rules. toggled reports whether it got past the checks that
+// change nothing; downloadErr is a failed or partial download after the toggles were saved.
+func (r *rulesetsResource) apply(ctx context.Context, want []string) (toggled bool, downloadErr, err error) {
 	c := r.client.Ids()
 	list, err := c.ListRulesets(ctx)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	wanted := map[string]bool{}
 	var unknown, enable, disable []string
@@ -122,27 +122,27 @@ func (r *rulesetsResource) apply(ctx context.Context, want []string) (toggled bo
 	}
 	if len(unknown) > 0 {
 		sort.Strings(unknown)
-		return false, fmt.Errorf("not installable rulesets: %s", strings.Join(unknown, ", "))
+		return false, nil, fmt.Errorf("not installable rulesets: %s", strings.Join(unknown, ", "))
 	}
-	for _, name := range enabledOf(list) {
+	for _, name := range enabledOf(list, false) {
 		if !wanted[name] {
 			disable = append(disable, name)
 		}
 	}
 	sort.Strings(enable)
 	if err := c.ToggleRulesets(ctx, enable, true); err != nil {
-		return true, err
+		return true, nil, err
 	}
 	if err := c.ToggleRulesets(ctx, disable, false); err != nil {
-		return true, err
+		return true, nil, err
 	}
 	if err := c.UpdateRules(ctx); err != nil {
-		return true, err
+		return true, err, nil
 	}
 
 	after, err := c.ListRulesets(ctx)
 	if err != nil {
-		return true, err
+		return true, nil, err
 	}
 	var missing []string
 	for _, name := range want {
@@ -152,16 +152,14 @@ func (r *rulesetsResource) apply(ctx context.Context, want []string) (toggled bo
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return true, fmt.Errorf("the rule download left no file for: %s; check the firewall's system log for the download error", strings.Join(missing, ", "))
+		return true, fmt.Errorf("the rule download left no file for: %s; check the firewall's system log for the download error", strings.Join(missing, ", ")), nil
 	}
-	sorted := append([]string(nil), want...)
-	sort.Strings(sorted)
-	if got := enabledOf(after); strings.Join(got, ",") != strings.Join(sorted, ",") {
-		return true, fmt.Errorf("enabled rulesets changed during the update: %s", strings.Join(got, ", "))
-	}
-	return true, nil
+	return true, nil, nil
 }
 
+// write saves the plan once the toggles ran. A failed download is a warning, not an error: an error would taint a
+// new resource, and its replacement would disable the set and delete the files that did download. Read leaves out
+// the rulesets without a file, so the next plan retries the download.
 func (r *rulesetsResource) write(ctx context.Context, plan tfsdk.Plan, state *tfsdk.State, diags *diag.Diagnostics) {
 	var data rulesetsResourceModel
 	diags.Append(plan.Get(ctx, &data)...)
@@ -169,11 +167,13 @@ func (r *rulesetsResource) write(ctx context.Context, plan tfsdk.Plan, state *tf
 		return
 	}
 	data.Id = types.StringValue(rulesetsID)
-	toggled, err := r.apply(ctx, tools.SetToStringSlice(data.Enabled))
-	// Once toggled, core has saved the change even when the download fails: state takes the plan and the error
-	// taints a new resource. Before that nothing changed and state stays as it was.
+	toggled, downloadErr, err := r.apply(ctx, tools.SetToStringSlice(data.Enabled))
 	if toggled {
 		diags.Append(state.Set(ctx, &data)...)
+	}
+	if downloadErr != nil {
+		diags.AddWarning("IDS rule download incomplete",
+			fmt.Sprintf("The rulesets are enabled but the download did not complete: %s. The next plan retries it.", downloadErr))
 	}
 	if err != nil {
 		diags.AddError("Client Error", fmt.Sprintf("Unable to apply IDS rulesets, got error: %s", err))
@@ -195,7 +195,7 @@ func (r *rulesetsResource) Read(ctx context.Context, req resource.ReadRequest, r
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &rulesetsResourceModel{
-		Enabled: tools.StringSliceToSet(enabledOf(list)),
+		Enabled: tools.StringSliceToSet(enabledOf(list, true)), // a ruleset without a file is not in effect
 		Id:      types.StringValue(rulesetsID),
 	})...)
 }

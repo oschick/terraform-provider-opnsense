@@ -10,6 +10,7 @@ resource "opnsense_ids_policy" "high_severity" {
 
 resource "opnsense_ids_policy" "rest" {
   prio        = 1
+  classtype   = [] # matches every rule
   new_action  = "disable"
   description = "Everything else: disabled"
 

@@ -22,9 +22,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -78,10 +76,12 @@ func policyResourceSchema() schema.Schema {
 		Version: 1,
 		MarkdownDescription: "An intrusion detection policy of OPNsense core: it sets the action of every rule it matches in the enabled rulesets. Import takes the UUID of the policy.\n\n" +
 			"Policies are evaluated in order of `prio`, lowest first; the first match decides. A rule no policy matches keeps its shipped action and state.\n\n" +
-			"~> **The classtypes must exist in the downloaded rules.** Core offers as content only the metadata of the downloaded rules, so a policy naming a classtype no downloaded rule carries fails validation (`Policy rule not found.`). Depend on `opnsense_ids_rulesets`.\n\n" +
-			"~> **Every write applies.** Each create, update and delete runs `ids/service/reconfigure`, which installs the rules with the policies and restarts Suricata while intrusion detection is enabled.\n\n" +
+			"Equal priorities run in UUID order, so give every policy its own `prio`.\n\n" +
+			"~> **The classtypes must exist in the downloaded rules.** Core offers as content only the metadata of the enabled, downloaded rules: a classtype no such rule carries fails validation (`Policy rule not found.`) and drops out of the policy when it is read. Depend on `opnsense_ids_rulesets` and check its download.\n\n" +
+			"~> **Every write restarts Suricata.** Each create, update and delete runs `ids/service/reconfigure`, which installs the rules with the policies and restarts Suricata while intrusion detection is enabled: a short detection gap, and on an inline (IPS) install a traffic interruption. " +
+			"When the save succeeds and the reconfigure fails, the policy stays saved but is not applied until the next rule install (`ids update`, daily by cron).\n\n" +
 			"-> **Only the classtype filter is managed.** The `action` filter and `rulesets` are always written empty, so the policy matches every enabled ruleset whatever a rule's current action. " +
-			"Filters set outside Terraform (another content property, an action filter, rulesets) read back as `classtype` entries named `<field>.<value>`, so the next plan removes them.\n\n" +
+			"Filters set outside Terraform (an action filter, rulesets, another content property) read back as `classtype` entries named `<field>.<value>` while core still lists them as options, so the next plan removes them; content values no downloaded rule carries do not read back at all.\n\n" +
 			"~> **Writes are verified.** After every write the provider reads the policy back and fails when OPNsense returned different values. Only the field names are reported.",
 
 		Attributes: map[string]schema.Attribute{
@@ -92,24 +92,20 @@ func policyResourceSchema() schema.Schema {
 				Default:             booldefault.StaticBool(true), // XML line 31
 			},
 			"prio": schema.Int64Attribute{
-				MarkdownDescription: "Priority, 0 or higher; the lowest matching priority wins. Defaults to `0`.",
-				Optional:            true,
-				Computed:            true,
-				Default:             int64default.StaticInt64(0), // XML line 37
+				MarkdownDescription: "Priority, 0 or higher; the lowest matching priority wins, equal priorities run in UUID order.",
+				Required:            true,
 				Validators:          []validator.Int64{int64validator.AtLeast(0)},
 			},
 			"classtype": schema.SetAttribute{
-				MarkdownDescription: "Classtypes the policy matches (for example `trojan-activity`); a rule matches when its classtype is in the set. Empty matches every rule. Defaults to `[]`.",
+				MarkdownDescription: "Classtypes the policy matches (for example `trojan-activity`); a rule matches when its classtype is in the set. An explicit `[]` matches every rule.",
 				ElementType:         types.StringType,
-				Optional:            true,
-				Computed:            true,
-				Default:             setdefault.StaticValue(tools.EmptySetValue(types.StringType)),
+				Required:            true,
 				Validators: []validator.Set{setvalidator.ValueStringsAre(
 					stringvalidator.RegexMatches(classtypePattern, "must be a classtype name: letters, digits, '-' and '_'"),
 				)},
 			},
 			"new_action": schema.StringAttribute{
-				MarkdownDescription: "Action for the matched rules: `alert` and `drop` enable the rule with that action, `disable` disables it, `default` keeps the shipped state. Defaults to `alert`.",
+				MarkdownDescription: "Action for the matched rules: `alert` and `drop` enable the rule with that action, `disable` disables it, `default` keeps the shipped state. `drop` only alerts in IDS (pcap) mode but drops traffic on an IPS (netmap) install. Defaults to `alert`.",
 				Optional:            true,
 				Computed:            true,
 				Default:             stringdefault.StaticString("alert"), // XML line 68
@@ -169,6 +165,14 @@ func convertPolicyStructToSchema(d *ids.Policy, id string) *policyResourceModel 
 		Description: types.StringValue(d.Description),
 		Id:          types.StringValue(id),
 	}
+}
+
+// contentHint explains core's content validation message.
+func contentHint(err error) string {
+	if strings.Contains(err.Error(), "Policy rule not found") {
+		return "; every classtype must occur in the enabled, downloaded rules: check the opnsense_ids_rulesets download"
+	}
+	return ""
 }
 
 func (r *policyResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -232,7 +236,7 @@ func (r *policyResource) Create(ctx context.Context, req resource.CreateRequest,
 		resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 	}
 	if err != nil {
-		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create IDS policy, got error: %s", err))
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create IDS policy, got error: %s%s", err, contentHint(err)))
 		return
 	}
 
@@ -271,7 +275,7 @@ func (r *policyResource) Update(ctx context.Context, req resource.UpdateRequest,
 
 	sent := convertPolicySchemaToStruct(&data)
 	if err := r.client.Ids().UpdatePolicy(ctx, id, sent); err != nil {
-		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update IDS policy, got error: %s", err))
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update IDS policy, got error: %s%s", err, contentHint(err)))
 		return
 	}
 

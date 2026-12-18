@@ -5,9 +5,10 @@ subcategory: ""
 description: |-
   An intrusion detection policy of OPNsense core: it sets the action of every rule it matches in the enabled rulesets. Import takes the UUID of the policy.
   Policies are evaluated in order of prio, lowest first; the first match decides. A rule no policy matches keeps its shipped action and state.
-  ~> The classtypes must exist in the downloaded rules. Core offers as content only the metadata of the downloaded rules, so a policy naming a classtype no downloaded rule carries fails validation (Policy rule not found.). Depend on opnsense_ids_rulesets.
-  ~> Every write applies. Each create, update and delete runs ids/service/reconfigure, which installs the rules with the policies and restarts Suricata while intrusion detection is enabled.
-  -> Only the classtype filter is managed. The action filter and rulesets are always written empty, so the policy matches every enabled ruleset whatever a rule's current action. Filters set outside Terraform (another content property, an action filter, rulesets) read back as classtype entries named <field>.<value>, so the next plan removes them.
+  Equal priorities run in UUID order, so give every policy its own prio.
+  ~> The classtypes must exist in the downloaded rules. Core offers as content only the metadata of the enabled, downloaded rules: a classtype no such rule carries fails validation (Policy rule not found.) and drops out of the policy when it is read. Depend on opnsense_ids_rulesets and check its download.
+  ~> Every write restarts Suricata. Each create, update and delete runs ids/service/reconfigure, which installs the rules with the policies and restarts Suricata while intrusion detection is enabled: a short detection gap, and on an inline (IPS) install a traffic interruption. When the save succeeds and the reconfigure fails, the policy stays saved but is not applied until the next rule install (ids update, daily by cron).
+  -> Only the classtype filter is managed. The action filter and rulesets are always written empty, so the policy matches every enabled ruleset whatever a rule's current action. Filters set outside Terraform (an action filter, rulesets, another content property) read back as classtype entries named <field>.<value> while core still lists them as options, so the next plan removes them; content values no downloaded rule carries do not read back at all.
   ~> Writes are verified. After every write the provider reads the policy back and fails when OPNsense returned different values. Only the field names are reported.
 ---
 
@@ -17,11 +18,13 @@ An intrusion detection policy of OPNsense core: it sets the action of every rule
 
 Policies are evaluated in order of `prio`, lowest first; the first match decides. A rule no policy matches keeps its shipped action and state.
 
-~> **The classtypes must exist in the downloaded rules.** Core offers as content only the metadata of the downloaded rules, so a policy naming a classtype no downloaded rule carries fails validation (`Policy rule not found.`). Depend on `opnsense_ids_rulesets`.
+Equal priorities run in UUID order, so give every policy its own `prio`.
 
-~> **Every write applies.** Each create, update and delete runs `ids/service/reconfigure`, which installs the rules with the policies and restarts Suricata while intrusion detection is enabled.
+~> **The classtypes must exist in the downloaded rules.** Core offers as content only the metadata of the enabled, downloaded rules: a classtype no such rule carries fails validation (`Policy rule not found.`) and drops out of the policy when it is read. Depend on `opnsense_ids_rulesets` and check its download.
 
--> **Only the classtype filter is managed.** The `action` filter and `rulesets` are always written empty, so the policy matches every enabled ruleset whatever a rule's current action. Filters set outside Terraform (another content property, an action filter, rulesets) read back as `classtype` entries named `<field>.<value>`, so the next plan removes them.
+~> **Every write restarts Suricata.** Each create, update and delete runs `ids/service/reconfigure`, which installs the rules with the policies and restarts Suricata while intrusion detection is enabled: a short detection gap, and on an inline (IPS) install a traffic interruption. When the save succeeds and the reconfigure fails, the policy stays saved but is not applied until the next rule install (`ids update`, daily by cron).
+
+-> **Only the classtype filter is managed.** The `action` filter and `rulesets` are always written empty, so the policy matches every enabled ruleset whatever a rule's current action. Filters set outside Terraform (an action filter, rulesets, another content property) read back as `classtype` entries named `<field>.<value>` while core still lists them as options, so the next plan removes them; content values no downloaded rule carries do not read back at all.
 
 ~> **Writes are verified.** After every write the provider reads the policy back and fails when OPNsense returned different values. Only the field names are reported.
 
@@ -40,6 +43,7 @@ resource "opnsense_ids_policy" "high_severity" {
 
 resource "opnsense_ids_policy" "rest" {
   prio        = 1
+  classtype   = [] # matches every rule
   new_action  = "disable"
   description = "Everything else: disabled"
 
@@ -52,14 +56,14 @@ resource "opnsense_ids_policy" "rest" {
 
 ### Required
 
+- `classtype` (Set of String) Classtypes the policy matches (for example `trojan-activity`); a rule matches when its classtype is in the set. An explicit `[]` matches every rule.
 - `description` (String) Description; it names the policy in the rule list's `matched_policy`.
+- `prio` (Number) Priority, 0 or higher; the lowest matching priority wins, equal priorities run in UUID order.
 
 ### Optional
 
-- `classtype` (Set of String) Classtypes the policy matches (for example `trojan-activity`); a rule matches when its classtype is in the set. Empty matches every rule. Defaults to `[]`.
 - `enabled` (Boolean) Whether the policy is enabled. Defaults to `true`.
-- `new_action` (String) Action for the matched rules: `alert` and `drop` enable the rule with that action, `disable` disables it, `default` keeps the shipped state. Defaults to `alert`.
-- `prio` (Number) Priority, 0 or higher; the lowest matching priority wins. Defaults to `0`.
+- `new_action` (String) Action for the matched rules: `alert` and `drop` enable the rule with that action, `disable` disables it, `default` keeps the shipped state. `drop` only alerts in IDS (pcap) mode but drops traffic on an IPS (netmap) install. Defaults to `alert`.
 
 ### Read-Only
 

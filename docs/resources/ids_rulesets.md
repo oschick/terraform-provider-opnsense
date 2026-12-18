@@ -4,7 +4,7 @@ page_title: "opnsense_ids_rulesets Resource - terraform-provider-opnsense"
 subcategory: ""
 description: |-
   The enabled intrusion detection rulesets of OPNsense core, as one authoritative set. Declare it once per firewall. Import takes any ID.
-  Create and update enable the listed rulesets, disable every other enabled ruleset, then download the rules (ids/service/updateRules) and wait for it. They fail when a listed ruleset has no downloaded file afterwards: core's downloader only logs a failed download. Delete disables the listed rulesets and runs the same update, which removes their files.
+  Create and update enable the listed rulesets, disable every other enabled ruleset, then download the rules (ids/service/updateRules) and wait for it. A listed ruleset without a downloaded file afterwards (core's downloader only logs a failed download) or a failed update is a warning: the toggles stay saved, read leaves out every ruleset without a file and the next plan retries the download. Delete disables the listed rulesets and runs the same update, which removes their files.
   ~> The download needs the internet. The firewall fetches the rules from their publisher (for ET Open, rules.emergingthreats.net) and the update blocks until it is done.
   -> Policies (opnsense_ids_policy) match only the downloaded rules; make them depend on this resource.
 ---
@@ -13,7 +13,7 @@ description: |-
 
 The enabled intrusion detection rulesets of OPNsense core, as one authoritative set. Declare it once per firewall. Import takes any ID.
 
-Create and update enable the listed rulesets, disable every other enabled ruleset, then download the rules (`ids/service/updateRules`) and wait for it. They fail when a listed ruleset has no downloaded file afterwards: core's downloader only logs a failed download. Delete disables the listed rulesets and runs the same update, which removes their files.
+Create and update enable the listed rulesets, disable every other enabled ruleset, then download the rules (`ids/service/updateRules`) and wait for it. A listed ruleset without a downloaded file afterwards (core's downloader only logs a failed download) or a failed update is a warning: the toggles stay saved, read leaves out every ruleset without a file and the next plan retries the download. Delete disables the listed rulesets and runs the same update, which removes their files.
 
 ~> **The download needs the internet.** The firewall fetches the rules from their publisher (for ET Open, rules.emergingthreats.net) and the update blocks until it is done.
 

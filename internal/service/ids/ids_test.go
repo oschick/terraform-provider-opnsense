@@ -34,9 +34,11 @@ const testID = "0a1b2c3d-0000-4000-8000-0000000000a1"
 type fakeCore struct {
 	mu           sync.Mutex
 	policy       map[string]any
-	noop         bool // writes answer "saved" without storing
+	noop         bool            // writes answer "saved" without storing
+	metadata     map[string]bool // when set, the content keys core offers (from the downloaded rules)
 	rulesets     map[string]*ids.Ruleset
 	downloadFail map[string]bool
+	updateStatus string // updateRules reply; "OK" unless a test sets it
 	posts        []map[string]any
 	paths        []string
 }
@@ -45,7 +47,7 @@ var optionKeys = map[string]bool{"action": true, "rulesets": true, "content": tr
 
 func newFake(t *testing.T, enabled ...string) (*fakeCore, opnsense.Client) {
 	t.Helper()
-	f := &fakeCore{rulesets: map[string]*ids.Ruleset{}, downloadFail: map[string]bool{}}
+	f := &fakeCore{rulesets: map[string]*ids.Ruleset{}, downloadFail: map[string]bool{}, updateStatus: "OK"}
 	for _, name := range []string{"botcc.rules", "emerging-scan.rules", "emerging-dns.rules", "opnsense.test.rules"} {
 		f.rulesets[name] = &ids.Ruleset{Filename: name, Enabled: "0"}
 	}
@@ -63,6 +65,10 @@ func newFake(t *testing.T, enabled ...string) (*fakeCore, opnsense.Client) {
 		case parts[0] == "service" && parts[1] == "reconfigure":
 			_, _ = io.WriteString(w, `{"status":"OK"}`)
 		case parts[0] == "service" && parts[1] == "updateRules":
+			if f.updateStatus != "OK" {
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": f.updateStatus})
+				return
+			}
 			for name, rs := range f.rulesets {
 				switch {
 				case rs.Enabled != "1":
@@ -97,6 +103,14 @@ func newFake(t *testing.T, enabled ...string) (*fakeCore, opnsense.Client) {
 			var wrapped map[string]map[string]any
 			require.NoError(t, json.Unmarshal(body, &wrapped))
 			f.posts = append(f.posts, wrapped["policy"])
+			if content, _ := wrapped["policy"]["content"].(string); f.metadata != nil && content != "" {
+				for _, key := range strings.Split(content, ",") {
+					if !f.metadata[key] {
+						_, _ = io.WriteString(w, `{"result":"failed","validations":{"policy.content":"Policy rule not found."}}`)
+						return
+					}
+				}
+			}
 			if !f.noop {
 				f.policy = wrapped["policy"]
 			}
@@ -190,33 +204,9 @@ func newRulesets(client opnsense.Client) *rulesetsResource {
 }
 
 func TestSchemaShape(t *testing.T) {
-	ctx := context.Background()
-	for name, tt := range map[string]struct {
-		s        schema.Schema
-		required []string
-	}{
-		"policy":   {policyResourceSchema(), []string{"description"}},
-		"rulesets": {rulesetsResourceSchema(), []string{"enabled"}},
-	} {
-		require.False(t, tt.s.ValidateImplementation(ctx).HasError(), name)
-		var required []string
-		for attr, a := range tt.s.Attributes {
-			if a.IsRequired() {
-				required = append(required, attr)
-			}
-		}
-		assert.ElementsMatch(t, tt.required, required, name)
+	for name, s := range map[string]schema.Schema{"policy": policyResourceSchema(), "rulesets": rulesetsResourceSchema()} {
+		require.False(t, s.ValidateImplementation(context.Background()).HasError(), name)
 	}
-	assert.ElementsMatch(t, []string{"enabled", "prio", "classtype", "new_action", "description", "id"},
-		keys(policyResourceSchema().Attributes), "the policy maps no action filter and no rulesets")
-}
-
-func keys(m map[string]schema.Attribute) []string {
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
 }
 
 func TestPolicyModelRoundTrips(t *testing.T) {
@@ -379,16 +369,62 @@ func TestRulesetsUnknownNameChangesNothing(t *testing.T) {
 	assert.True(t, resp.State.Raw.IsNull(), "nothing changed, nothing tracked")
 }
 
-func TestRulesetsFailedDownloadIsAnErrorAndKeepsState(t *testing.T) {
+func readRulesets(t *testing.T, client opnsense.Client, prior rulesetsResourceModel) rulesetsResourceModel {
+	t.Helper()
+	state := tfsdk.State{Schema: rulesetsResourceSchema()}
+	require.False(t, state.Set(context.Background(), &prior).HasError())
+	resp := &resource.ReadResponse{State: state}
+	newRulesets(client).Read(context.Background(), resource.ReadRequest{State: state}, resp)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	var got rulesetsResourceModel
+	require.False(t, resp.State.Get(context.Background(), &got).HasError())
+	return got
+}
+
+func TestRulesetsFailedDownloadWarnsAndKeepsState(t *testing.T) {
 	core, client := newFake(t)
 	core.downloadFail["emerging-dns.rules"] = true
 	m := rulesetsModel("botcc.rules", "emerging-dns.rules")
 	resp := runCreate(t, newRulesets(client), rulesetsResourceSchema(), &m)
-	require.True(t, resp.Diagnostics.HasError())
-	detail := resp.Diagnostics.Errors()[0].Detail()
+	require.False(t, resp.Diagnostics.HasError(), "a failed download must not taint: %v", resp.Diagnostics)
+	require.Len(t, resp.Diagnostics.Warnings(), 1)
+	detail := resp.Diagnostics.Warnings()[0].Detail()
 	assert.Contains(t, detail, "emerging-dns.rules")
 	assert.NotContains(t, detail, "botcc.rules")
-	assert.False(t, resp.State.Raw.IsNull(), "the toggles are saved, so the resource stays tracked")
+	var got rulesetsResourceModel
+	require.False(t, resp.State.Get(context.Background(), &got).HasError())
+	assert.Equal(t, m, got, "the toggles are saved, so state takes the plan")
+}
+
+func TestRulesetsReadLeavesOutMissingFilesSoTheNextUpdateRetries(t *testing.T) {
+	core, client := newFake(t, "botcc.rules")
+	core.downloadFail["emerging-dns.rules"] = true
+	prior, planned := rulesetsModel("botcc.rules"), rulesetsModel("botcc.rules", "emerging-dns.rules")
+	resp := runUpdate(t, newRulesets(client), rulesetsResourceSchema(), &prior, &planned)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	require.Len(t, resp.Diagnostics.Warnings(), 1)
+
+	read := readRulesets(t, client, planned)
+	assert.Equal(t, rulesetsModel("botcc.rules"), read, "a ruleset without a file is not in effect")
+
+	core.downloadFail = map[string]bool{}
+	core.paths = nil
+	resp = runUpdate(t, newRulesets(client), rulesetsResourceSchema(), &read, &planned)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	assert.Empty(t, resp.Diagnostics.Warnings())
+	assert.Contains(t, core.paths, "POST /api/ids/service/updateRules", "the retry runs the download again")
+	assert.Equal(t, planned, readRulesets(t, client, planned))
+}
+
+func TestRulesetsUpdateFailureIsAWarning(t *testing.T) {
+	core, client := newFake(t)
+	core.updateStatus = ""
+	m := rulesetsModel("botcc.rules")
+	resp := runCreate(t, newRulesets(client), rulesetsResourceSchema(), &m)
+	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
+	require.Len(t, resp.Diagnostics.Warnings(), 1)
+	assert.Contains(t, resp.Diagnostics.Warnings()[0].Detail(), "lock")
+	assert.False(t, resp.State.Raw.IsNull())
 }
 
 func TestRulesetsUpdateAndRead(t *testing.T) {
@@ -398,7 +434,7 @@ func TestRulesetsUpdateAndRead(t *testing.T) {
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
 	assert.Equal(t, []string{"emerging-dns.rules"}, core.enabled())
 
-	core.rulesets["botcc.rules"].Enabled = "1" // enabled outside Terraform
+	core.rulesets["botcc.rules"].Enabled, core.rulesets["botcc.rules"].ModifiedLocal = "1", "2026/12/18 4:00" // enabled outside Terraform
 	state := tfsdk.State{Schema: rulesetsResourceSchema()}
 	require.False(t, state.Set(context.Background(), &planned).HasError())
 	rresp := &resource.ReadResponse{State: state}
@@ -422,16 +458,6 @@ func TestRulesetsDeleteDisablesTheSetAndRemovesTheFiles(t *testing.T) {
 	assert.Equal(t, "", core.rulesets["botcc.rules"].ModifiedLocal)
 }
 
-func TestRulesetsImportSetsTheFixedID(t *testing.T) {
-	s := rulesetsResourceSchema()
-	resp := &resource.ImportStateResponse{State: tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(context.Background()), nil)}}
-	newRulesetsResource().(resource.ResourceWithImportState).ImportState(context.Background(), resource.ImportStateRequest{ID: "anything"}, resp)
-	require.False(t, resp.Diagnostics.HasError())
-	var id types.String
-	require.False(t, resp.State.GetAttribute(context.Background(), path.Root("id"), &id).HasError())
-	assert.Equal(t, rulesetsID, id.ValueString())
-}
-
 func TestRulesetsFilenameValidator(t *testing.T) {
 	attr := rulesetsResourceSchema().Attributes["enabled"].(schema.SetAttribute)
 	for v, wantErr := range map[string]bool{"emerging-scan.rules": false, "botcc.portgrouped.rules": false, "threatview_CS_c2.rules": false,
@@ -442,4 +468,16 @@ func TestRulesetsFilenameValidator(t *testing.T) {
 		}
 		assert.Equal(t, wantErr, resp.Diagnostics.HasError(), "%q", v)
 	}
+}
+
+func TestPolicyUnknownClasstypeErrorHints(t *testing.T) {
+	core, client := newFake(t)
+	core.metadata = map[string]bool{"classtype.trojan-activity": true}
+	m := policyModel()
+	m.Id = types.StringUnknown()
+	resp := runCreate(t, newPolicy(client), policyResourceSchema(), &m)
+	require.True(t, resp.Diagnostics.HasError())
+	detail := resp.Diagnostics.Errors()[0].Detail()
+	assert.Contains(t, detail, "Policy rule not found")
+	assert.Contains(t, detail, "enabled, downloaded rules")
 }

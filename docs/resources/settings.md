@@ -48,6 +48,7 @@ resource "opnsense_settings" "mdnsrepeater" {
 ### Optional
 
 - `apply` (List of String) Endpoints POSTed in order after a change, for example `mdnsrepeater/service/reconfigure`. Leave it out, or empty, for a model whose `set` applies itself (for example `core/firmware`); the resource then calls nothing after the write. Each must be in the module of `path` and end in `reconfigure`, `restart` or `reload`, and answer `{"status":"ok"}` or a `result` that names no failure.
+- `wait_for_aliases` (Set of String) Firewall alias names, for example `__qfeeds_malware_ip`, that must be usable in firewall rules before create or update succeeds. After the write and apply, and on every create or update even when nothing changed, the resource checks them against `firewall/filter/listNetworkSelectOptions`: the alias list firewall rule validation uses, dynamic aliases included, but not aliases of type `port` or `internal`. The API key needs the `Firewall: Rules` privilege (`page-filter-api`). While one is missing it waits until more than 60 seconds (the configd cache time) have passed since the last apply, calls the `apply` endpoints again, which lets a plugin that registers dynamic aliases flush the alias cache, and checks again, for up to 5 minutes. Then it fails with an error naming the missing aliases, so rules that depend on this resource are not written. This is an error on create too, where a failed apply endpoint is only a warning: the resource is not created, and the next apply checks again. Configuration only: it is never read back.
 
 ### Read-Only
 

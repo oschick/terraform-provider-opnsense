@@ -120,6 +120,12 @@ func writeValues(ctx context.Context, tr transport, path, modelKey string, value
 		}
 	}
 
+	return callApply(ctx, tr, apply)
+}
+
+// callApply POSTs the apply endpoints in order. A failure comes back as
+// *applyError.
+func callApply(ctx context.Context, tr transport, apply []string) error {
 	for _, endpoint := range apply {
 		body, err := tr.post(ctx, endpoint, nil)
 		if err != nil {

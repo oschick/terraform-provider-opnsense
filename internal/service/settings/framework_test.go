@@ -65,7 +65,8 @@ func (h *fwHarness) obj(id any, path string, values map[string]string, applied a
 		"apply": tftypes.NewValue(tftypes.List{ElementType: tftypes.String}, []tftypes.Value{
 			tftypes.NewValue(tftypes.String, "mdnsrepeater/service/reconfigure"),
 		}),
-		"applied": tftypes.NewValue(tftypes.Bool, applied),
+		"applied":          tftypes.NewValue(tftypes.Bool, applied),
+		"wait_for_aliases": tftypes.NewValue(tftypes.Set{ElementType: tftypes.String}, nil),
 	})
 }
 

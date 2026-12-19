@@ -22,12 +22,21 @@ type postCall struct {
 type fakeTransport struct {
 	getBody  string
 	getErr   error
+	gets     map[string][]string // endpoint -> responses in turn, the last repeats
+	getCalls []string
 	posts    []postCall
 	postResp map[string]string // endpoint -> response body
 	postErr  map[string]error
 }
 
-func (f *fakeTransport) get(_ context.Context, _ string) (json.RawMessage, error) {
+func (f *fakeTransport) get(_ context.Context, endpoint string) (json.RawMessage, error) {
+	f.getCalls = append(f.getCalls, endpoint)
+	if queue := f.gets[endpoint]; len(queue) > 0 {
+		if len(queue) > 1 {
+			f.gets[endpoint] = queue[1:]
+		}
+		return json.RawMessage(queue[0]), nil
+	}
 	return json.RawMessage(f.getBody), f.getErr
 }
 
@@ -247,6 +256,7 @@ func updateFixture(t *testing.T, tr *fakeTransport, priorEnabled, planEnabled st
 		return settingsResourceModel{
 			Id: types.StringValue("mdnsrepeater/settings"), Path: types.StringValue("mdnsrepeater/settings"),
 			ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: apply, Applied: types.BoolValue(applied),
+			WaitForAliases: types.SetNull(types.StringType),
 		}
 	}
 	prior := tfsdk.State{Schema: sch}
@@ -321,6 +331,7 @@ func TestModifyPlanWarnsPerDriftedKey(t *testing.T) {
 	require.False(t, plan.Set(ctx, settingsResourceModel{
 		Id: types.StringUnknown(), Path: types.StringValue("mdnsrepeater/settings"),
 		ModelKey: types.StringValue("mdnsrepeater"), Values: vals, Apply: types.ListNull(types.StringType), Applied: types.BoolUnknown(),
+		WaitForAliases: types.SetNull(types.StringType),
 	}).HasError())
 
 	resp := resource.ModifyPlanResponse{Plan: plan}

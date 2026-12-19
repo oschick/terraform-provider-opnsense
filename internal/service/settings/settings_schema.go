@@ -7,6 +7,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/mapvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -29,6 +30,8 @@ type settingsResourceModel struct {
 	Values   types.Map    `tfsdk:"values"`
 	Apply    types.List   `tfsdk:"apply"`
 	Applied  types.Bool   `tfsdk:"applied"`
+
+	WaitForAliases types.Set `tfsdk:"wait_for_aliases"`
 }
 
 // allowedApplyActions are the service actions an apply endpoint may call.
@@ -116,6 +119,25 @@ func settingsResourceSchema() schema.Schema {
 					"and answer `{\"status\":\"ok\"}` or a `result` that names no failure.",
 				Validators: []validator.List{
 					listvalidator.ValueStringsAre(stringvalidator.RegexMatches(applyPattern, "must look like `module/controller/action`")),
+				},
+			},
+			"wait_for_aliases": schema.SetAttribute{
+				Optional:    true,
+				ElementType: types.StringType,
+				MarkdownDescription: "Firewall alias names, for example `__qfeeds_malware_ip`, that must be usable in firewall rules " +
+					"before create or update succeeds. After the write and apply, and on every create or update even when " +
+					"nothing changed, the resource checks them against `firewall/filter/listNetworkSelectOptions`: the " +
+					"alias list firewall rule validation uses, dynamic aliases included, but not aliases of type `port` " +
+					"or `internal`. The API key needs the `Firewall: Rules` privilege (`page-filter-api`). While one is " +
+					"missing it waits until more than 60 seconds (the configd cache time) have passed since the last " +
+					"apply, calls the `apply` endpoints again, which lets a plugin that registers dynamic aliases flush " +
+					"the alias cache, and checks again, for up to 5 minutes. Then it fails with an error naming the " +
+					"missing aliases, so rules that depend on this resource are not written. This is an error on create " +
+					"too, where a failed apply endpoint is only a warning: the resource is not created, and the next " +
+					"apply checks again. Configuration only: it is never read back.",
+				Validators: []validator.Set{
+					setvalidator.ValueStringsAre(stringvalidator.RegexMatches(aliasNamePattern,
+						"must be an alias name: 1 to 31 letters, digits or underscores")),
 				},
 			},
 		},

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -185,9 +186,13 @@ func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	}
 }
 
-// write runs the change and sets data.Applied. It returns an error for any
-// failure; data.Applied is false only when the values were saved but an apply
-// endpoint failed, which the caller persists so the next apply retries.
+// write runs the change and sets data.Applied, then waits for the aliases in
+// wait_for_aliases, even when nothing changed, so a retry after a failed wait
+// checks again. It returns an error for any failure; data.Applied is false
+// only when the values were saved but an apply endpoint failed, which the
+// caller persists so the next apply retries. A failed alias wait keeps
+// data.Applied true: the caller then saves no state, so the next apply runs
+// again.
 func (r *settingsResource) write(ctx context.Context, data *settingsResourceModel, applyPending bool) error {
 	data.Applied = types.BoolValue(true)
 	values, apply, ok, err := planValues(ctx, data)
@@ -202,7 +207,14 @@ func (r *settingsResource) write(ctx context.Context, data *settingsResourceMode
 	if errors.As(err, &applyErr) {
 		data.Applied = types.BoolValue(false)
 	}
-	return err
+	if err != nil || data.WaitForAliases.IsNull() {
+		return err
+	}
+	var aliases []string
+	if diags := data.WaitForAliases.ElementsAs(ctx, &aliases, false); diags.HasError() {
+		return fmt.Errorf("read wait_for_aliases: %v", diags)
+	}
+	return waitForAliases(ctx, r.tr, aliases, apply, time.Now())
 }
 
 // finish reports a write result: on an apply failure it still persists the

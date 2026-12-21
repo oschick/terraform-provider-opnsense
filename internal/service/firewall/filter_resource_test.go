@@ -342,18 +342,18 @@ resource "opnsense_firewall_filter" "test" {
     interface = []
   }
 
-  source = {
-    net = "192.0.2.0/24"
-  }
-
-  destination = {
-    net = "192.0.2.0/24"
-  }
-
   filter = {
     action    = %[1]q
     direction = %[2]q
     protocol  = %[3]q
+
+    source = {
+      net = "192.0.2.0/24"
+    }
+
+    destination = {
+      net = "192.0.2.0/24"
+    }
   }
 }
 `, action, direction, protocol)

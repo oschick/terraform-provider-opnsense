@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"time"
 
 	"github.com/browningluke/opnsense-go/pkg/api"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -186,13 +185,11 @@ func (r *settingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPl
 	}
 }
 
-// write runs the change and sets data.Applied, then waits for the aliases in
-// wait_for_aliases, even when nothing changed, so a retry after a failed wait
-// checks again. It returns an error for any failure; data.Applied is false
-// only when the values were saved but an apply endpoint failed, which the
-// caller persists so the next apply retries. A failed alias wait keeps
-// data.Applied true: the caller then saves no state, so the next apply runs
-// again.
+// write runs the change and sets data.Applied. It returns an error for any
+// failure; data.Applied is false only when the values were saved but an apply
+// endpoint failed, which the caller persists so the next apply retries. Then it
+// waits for wait_for_aliases, even when nothing changed; a failed wait is an
+// *aliasWaitError and also sets data.Applied false.
 func (r *settingsResource) write(ctx context.Context, data *settingsResourceModel, applyPending bool) error {
 	data.Applied = types.BoolValue(true)
 	values, apply, ok, err := planValues(ctx, data)
@@ -214,15 +211,32 @@ func (r *settingsResource) write(ctx context.Context, data *settingsResourceMode
 	if diags := data.WaitForAliases.ElementsAs(ctx, &aliases, false); diags.HasError() {
 		return fmt.Errorf("read wait_for_aliases: %v", diags)
 	}
-	return waitForAliases(ctx, r.tr, aliases, apply, time.Now())
+	if err := waitForAliases(ctx, r.tr, aliases, apply); err != nil {
+		data.Applied = types.BoolValue(false)
+		return &aliasWaitError{err}
+	}
+	return nil
 }
+
+// aliasWaitError reports that the values are saved and applied but an alias
+// in wait_for_aliases did not become usable.
+type aliasWaitError struct{ err error }
+
+func (e *aliasWaitError) Error() string { return e.err.Error() }
+func (e *aliasWaitError) Unwrap() error { return e.err }
 
 // finish reports a write result: on an apply failure it still persists the
 // state with applied = false (the framework keeps state set alongside an
 // error), otherwise a failure leaves state untouched. Create reports an apply
-// failure as a warning, because an error would taint the resource.
+// failure as a warning, because an error would taint the resource, and a failed
+// alias wait as an error without state, so the next apply creates it again.
 func finish(ctx context.Context, state *tfsdk.State, diags *diag.Diagnostics, data *settingsResourceModel, title string, err error, warnOnApplyFailure bool) {
 	if err != nil {
+		var waitErr *aliasWaitError
+		if warnOnApplyFailure && errors.As(err, &waitErr) {
+			diags.AddError(title, err.Error())
+			return
+		}
 		if warnOnApplyFailure && !data.Applied.ValueBool() {
 			// An error on Create would taint the resource.
 			diags.AddWarning(title+": values saved, apply failed; the next apply retries it", err.Error())

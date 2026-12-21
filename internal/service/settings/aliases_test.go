@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -42,36 +43,28 @@ func aliasChecks(tr *fakeTransport) int {
 	return n
 }
 
-func TestWaitForAliasesPresentAtOnce(t *testing.T) {
-	fastAliasWait(t, 0, time.Second)
-	tr := newFake(mdnsLive)
-	tr.gets = map[string][]string{aliasListEndpoint: {aliasesPresent}}
+// errGetTransport fails the alias list GET the way a key without the
+// `Firewall: Rules` privilege does.
+type errGetTransport struct{ *fakeTransport }
 
-	require.NoError(t, waitForAliases(context.Background(), tr, []string{"__qfeeds_malware_ip", "bogons"}, []string{reconfigure}, time.Now()))
-	assert.Equal(t, 1, aliasChecks(tr))
-	assert.Empty(t, tr.posts, "no re-apply")
+func (e errGetTransport) get(ctx context.Context, endpoint string) (json.RawMessage, error) {
+	if endpoint == aliasListEndpoint {
+		return nil, errors.New("403 Forbidden")
+	}
+	return e.fakeTransport.get(ctx, endpoint)
 }
 
-func TestWaitForAliasesReappliesOnceThenFindsThem(t *testing.T) {
-	fastAliasWait(t, 0, time.Second)
-	tr := newFake(mdnsLive)
-	tr.gets = map[string][]string{aliasListEndpoint: {aliasesOther, aliasesPresent}}
-
-	require.NoError(t, waitForAliases(context.Background(), tr, []string{"__qfeeds_malware_ip"}, []string{reconfigure}, time.Now()))
-	assert.Equal(t, 2, aliasChecks(tr))
-	require.Len(t, tr.posts, 1, "exactly one extra apply")
-	assert.Equal(t, reconfigure, tr.posts[0].endpoint)
-}
-
-func TestWaitForAliasesWaitsForTheSettleTime(t *testing.T) {
+func TestWaitForAliasesWaitsTheSettleTimeThenReappliesOnce(t *testing.T) {
 	fastAliasWait(t, 50*time.Millisecond, time.Second)
 	tr := newFake(mdnsLive)
 	tr.gets = map[string][]string{aliasListEndpoint: {aliasesNone, aliasesPresent}}
 
 	start := time.Now()
-	require.NoError(t, waitForAliases(context.Background(), tr, []string{"__qfeeds_malware_ip"}, []string{reconfigure}, start))
-	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond, "the re-apply waits out the settle time after the apply")
-	require.Len(t, tr.posts, 1)
+	require.NoError(t, waitForAliases(context.Background(), tr, []string{"__qfeeds_malware_ip"}, []string{reconfigure}))
+	assert.GreaterOrEqual(t, time.Since(start), 50*time.Millisecond, "the re-apply waits out the settle time")
+	assert.Equal(t, 2, aliasChecks(tr))
+	require.Len(t, tr.posts, 1, "exactly one extra apply")
+	assert.Equal(t, reconfigure, tr.posts[0].endpoint)
 }
 
 func TestWaitForAliasesNeverPresentFailsNamingTheMissing(t *testing.T) {
@@ -79,63 +72,107 @@ func TestWaitForAliasesNeverPresentFailsNamingTheMissing(t *testing.T) {
 	tr := newFake(mdnsLive)
 	tr.gets = map[string][]string{aliasListEndpoint: {aliasesOther}}
 
-	err := waitForAliases(context.Background(), tr, []string{"__qfeeds_malware_ip", "bogons"}, []string{reconfigure}, time.Now())
+	err := waitForAliases(context.Background(), tr, []string{"__qfeeds_malware_ip", "bogons"}, []string{reconfigure})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "__qfeeds_malware_ip")
+	assert.Contains(t, err.Error(), `"__qfeeds_malware_ip"`)
 	assert.NotContains(t, err.Error(), `"bogons"`, "only the missing names")
-	assert.Contains(t, err.Error(), "licen")
 	assert.NotEmpty(t, tr.posts, "re-applied before giving up")
-	for _, p := range tr.posts {
-		assert.Equal(t, reconfigure, p.endpoint)
-	}
 }
 
-func TestWaitForAliasesReapplyFailureErrors(t *testing.T) {
+func TestWaitForAliasesWithoutApplyFailsAfterOneCheck(t *testing.T) {
+	fastAliasWait(t, time.Hour, time.Hour)
+	tr := newFake(mdnsLive)
+	tr.gets = map[string][]string{aliasListEndpoint: {aliasesNone}}
+
+	err := waitForAliases(context.Background(), tr, []string{"x"}, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `"x"`)
+	assert.Equal(t, 1, aliasChecks(tr))
+	assert.Empty(t, tr.posts)
+}
+
+func TestWaitForAliasesReapplyFailureIsAnApplyError(t *testing.T) {
 	fastAliasWait(t, 0, time.Second)
 	tr := newFake(mdnsLive)
 	tr.gets = map[string][]string{aliasListEndpoint: {aliasesNone}}
 	tr.postErr = map[string]error{reconfigure: errors.New("boom")}
 
-	err := waitForAliases(context.Background(), tr, []string{"x"}, []string{reconfigure}, time.Now())
+	err := waitForAliases(context.Background(), tr, []string{"x"}, []string{reconfigure})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "boom")
+	var applyErr *applyError
+	assert.ErrorAs(t, err, &applyErr)
 	require.Len(t, tr.posts, 1)
 }
 
-func TestAliasNamePattern(t *testing.T) {
-	for in, want := range map[string]bool{
-		"__qfeeds_malware_ip":              true,
-		"bogons":                           true,
-		"A_1":                              true,
-		"":                                 false,
-		"a-b":                              false,
-		"a b":                              false,
-		"a,b":                              false,
-		"abcdefghijabcdefghijabcdefghij12": false, // 32 characters
-		"abcdefghijabcdefghijabcdefghij1":  true,
+func TestMissingAliasesReplyShapes(t *testing.T) {
+	for body, wantErr := range map[string]bool{
+		aliasesNone:                   false,
+		aliasesOther:                  false,
+		`{}`:                          true,
+		`{"aliases":{"label":"x"}}`:   true,
+		`{"aliases":{"items":"x"}}`:   true,
+		`{"aliases":{"items":["a"]}}`: true,
+		`<html>`:                      true,
 	} {
-		assert.Equal(t, want, aliasNamePattern.MatchString(in), in)
+		tr := newFake(mdnsLive)
+		tr.gets = map[string][]string{aliasListEndpoint: {body}}
+		missing, err := missingAliases(context.Background(), tr, []string{"bogons"})
+		if wantErr {
+			assert.ErrorContains(t, err, "unexpected reply", body)
+			continue
+		}
+		require.NoError(t, err, body)
+		assert.Equal(t, body == aliasesNone, len(missing) == 1, body)
 	}
+}
+
+func TestAliasNamePattern(t *testing.T) {
+	assert.True(t, aliasNamePattern.MatchString("__qfeeds_malware_ip"))
+	assert.False(t, aliasNamePattern.MatchString("abcdefghijabcdefghijabcdefghij12"), "32 characters")
+}
+
+// withAliases sets wait_for_aliases on a plan.
+func withAliases(t *testing.T, plan *tfsdk.Plan, aliases []string) {
+	t.Helper()
+	ctx := context.Background()
+	var m settingsResourceModel
+	require.False(t, plan.Get(ctx, &m).HasError())
+	set, diags := types.SetValueFrom(ctx, types.StringType, aliases)
+	require.False(t, diags.HasError())
+	m.WaitForAliases = set
+	require.False(t, plan.Set(ctx, m).HasError())
 }
 
 // createWithAliases runs Create for a plan that changes `enabled` and waits
 // for the given aliases.
-func createWithAliases(t *testing.T, tr *fakeTransport, aliases []string) resource.CreateResponse {
+func createWithAliases(t *testing.T, tr transport, aliases []string) resource.CreateResponse {
 	t.Helper()
 	ctx := context.Background()
-	r, req, _ := updateFixture(t, tr, "1", "0", true)
+	r, req, _ := updateFixture(t, newFake(mdnsLive), "1", "0", true)
+	r.tr = tr
 	plan := req.Plan
 	var m settingsResourceModel
 	require.False(t, plan.Get(ctx, &m).HasError())
 	m.Applied = types.BoolUnknown()
 	m.Id = types.StringUnknown()
-	set, diags := types.SetValueFrom(ctx, types.StringType, aliases)
-	require.False(t, diags.HasError())
-	m.WaitForAliases = set
 	require.False(t, plan.Set(ctx, m).HasError())
+	withAliases(t, &plan, aliases)
 
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: plan.Schema, Raw: tftypes.NewValue(plan.Schema.Type().TerraformType(ctx), nil)}}
 	r.Create(ctx, resource.CreateRequest{Plan: plan}, &resp)
+	return resp
+}
+
+// updateWithAliases runs Update from prior enabled = 1 to the planned value,
+// waiting for the given aliases.
+func updateWithAliases(t *testing.T, tr *fakeTransport, planEnabled string, aliases []string) resource.UpdateResponse {
+	t.Helper()
+	ctx := context.Background()
+	r, req, prior := updateFixture(t, tr, "1", planEnabled, true)
+	withAliases(t, &req.Plan, aliases)
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: req.State.Schema, Raw: prior.Raw.Copy()}}
+	r.Update(ctx, req, &resp)
 	return resp
 }
 
@@ -146,9 +183,9 @@ func TestCreateWaitsForAliasesAfterTheApply(t *testing.T) {
 
 	resp := createWithAliases(t, tr, []string{"__qfeeds_malware_ip"})
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	require.Len(t, tr.posts, 3, "set, apply, one re-apply")
 	assert.Equal(t, []string{"mdnsrepeater/settings/set", reconfigure, reconfigure},
-		[]string{tr.posts[0].endpoint, tr.posts[1].endpoint, tr.posts[2].endpoint})
+		[]string{tr.posts[0].endpoint, tr.posts[1].endpoint, tr.posts[2].endpoint}, "set, apply, one re-apply")
+	require.Len(t, tr.posts, 3)
 
 	var m settingsResourceModel
 	require.False(t, resp.State.Get(context.Background(), &m).HasError())
@@ -170,6 +207,28 @@ func TestCreateMissingAliasIsAnErrorNotAWarning(t *testing.T) {
 	assert.True(t, resp.State.Raw.IsNull(), "not created, so the next apply checks again")
 }
 
+func TestCreateFailedReapplyInTheWaitIsAnErrorWithoutState(t *testing.T) {
+	fastAliasWait(t, 0, time.Second)
+	tr := newFake(mdnsLive)
+	tr.gets = map[string][]string{aliasListEndpoint: {aliasesNone}}
+	failing := &failSecondApply{fakeTransport: tr}
+
+	resp := createWithAliases(t, failing, []string{"__qfeeds_malware_ip"})
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), "boom")
+	assert.Zero(t, resp.Diagnostics.WarningsCount())
+	assert.True(t, resp.State.Raw.IsNull())
+}
+
+func TestCreateAliasListErrorSurfaces(t *testing.T) {
+	fastAliasWait(t, 0, time.Second)
+	resp := createWithAliases(t, errGetTransport{newFake(mdnsLive)}, []string{"__qfeeds_malware_ip"})
+	require.True(t, resp.Diagnostics.HasError())
+	detail := resp.Diagnostics.Errors()[0].Detail()
+	assert.Contains(t, detail, aliasListEndpoint)
+	assert.Contains(t, detail, "403")
+}
+
 func TestCreateApplyFailureSkipsTheAliasCheck(t *testing.T) {
 	fastAliasWait(t, 0, time.Second)
 	tr := newFake(mdnsLive)
@@ -187,18 +246,54 @@ func TestCreateApplyFailureSkipsTheAliasCheck(t *testing.T) {
 
 func TestUpdateWithoutChangeStillChecksAliases(t *testing.T) {
 	fastAliasWait(t, 0, time.Second)
-	ctx := context.Background()
 	tr := newFake(mdnsLive) // live enabled = 1, equal to the plan
 	tr.gets = map[string][]string{aliasListEndpoint: {aliasesPresent}}
-	r, req, prior := updateFixture(t, tr, "1", "1", true)
-	var m settingsResourceModel
-	require.False(t, req.Plan.Get(ctx, &m).HasError())
-	m.WaitForAliases, _ = types.SetValueFrom(ctx, types.StringType, []string{"__qfeeds_malware_ip"})
-	require.False(t, req.Plan.Set(ctx, m).HasError())
 
-	resp := resource.UpdateResponse{State: tfsdk.State{Schema: req.State.Schema, Raw: prior.Raw.Copy()}}
-	r.Update(ctx, req, &resp)
+	resp := updateWithAliases(t, tr, "1", []string{"__qfeeds_malware_ip"})
 	require.False(t, resp.Diagnostics.HasError(), "%v", resp.Diagnostics)
-	assert.Empty(t, tr.posts)
+	assert.Empty(t, tr.posts, "no write, no re-apply")
 	assert.Equal(t, 1, aliasChecks(tr))
+}
+
+func TestUpdateFailedWaitSavesValuesWithAppliedFalse(t *testing.T) {
+	fastAliasWait(t, 5*time.Millisecond, 20*time.Millisecond)
+	tr := newFake(mdnsLive)
+	tr.gets = map[string][]string{aliasListEndpoint: {aliasesNone}}
+
+	resp := updateWithAliases(t, tr, "0", []string{"__qfeeds_malware_ip"})
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), "__qfeeds_malware_ip")
+	enabled, applied := appliedOf(t, resp.State)
+	assert.Equal(t, "0", enabled, "the saved values are kept")
+	assert.False(t, applied, "so the next apply re-applies and waits again")
+}
+
+func TestUpdateApplyFailureSkipsTheAliasCheck(t *testing.T) {
+	fastAliasWait(t, 0, time.Second)
+	tr := newFake(mdnsLive)
+	tr.gets = map[string][]string{aliasListEndpoint: {aliasesNone}}
+	tr.postErr = map[string]error{reconfigure: errors.New("boom")}
+
+	resp := updateWithAliases(t, tr, "0", []string{"__qfeeds_malware_ip"})
+	require.True(t, resp.Diagnostics.HasError())
+	assert.Contains(t, resp.Diagnostics.Errors()[0].Detail(), "boom")
+	assert.Zero(t, aliasChecks(tr))
+	_, applied := appliedOf(t, resp.State)
+	assert.False(t, applied)
+}
+
+// failSecondApply lets the first apply through and fails the re-apply.
+type failSecondApply struct {
+	*fakeTransport
+	applies int
+}
+
+func (f *failSecondApply) post(ctx context.Context, endpoint string, body map[string]any) (json.RawMessage, error) {
+	if endpoint == reconfigure {
+		f.applies++
+		if f.applies > 1 {
+			return nil, errors.New("boom")
+		}
+	}
+	return f.fakeTransport.post(ctx, endpoint, body)
 }

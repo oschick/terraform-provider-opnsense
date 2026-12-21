@@ -129,13 +129,17 @@ func settingsResourceSchema() schema.Schema {
 					"nothing changed, the resource checks them against `firewall/filter/listNetworkSelectOptions`: the " +
 					"alias list firewall rule validation uses, dynamic aliases included, but not aliases of type `port` " +
 					"or `internal`. The API key needs the `Firewall: Rules` privilege (`page-filter-api`). While one is " +
-					"missing it waits until more than 60 seconds (the configd cache time) have passed since the last " +
-					"apply, calls the `apply` endpoints again, which lets a plugin that registers dynamic aliases flush " +
-					"the alias cache, and checks again, for up to 5 minutes. Then it fails with an error naming the " +
-					"missing aliases, so rules that depend on this resource are not written. This is an error on create " +
-					"too, where a failed apply endpoint is only a warning: the resource is not created, and the next " +
-					"apply checks again. Configuration only: it is never read back.",
+					"missing it waits more than 60 seconds after the last check, calls the `apply` endpoints again, " +
+					"which lets a plugin that registers dynamic aliases flush the alias cache, and checks again, for up " +
+					"to 5 minutes; without `apply` endpoints it fails at once. The wait covers the Q-Feeds connector, " +
+					"whose `[index]` configd action caches its answer for 60 seconds, so the first enable can leave " +
+					"`__qfeeds_malware_ip` out of the alias cache. Then it fails with an error naming the missing " +
+					"aliases, so rules that depend on this resource are not written. On update it saves `applied = false`, " +
+					"so the next apply calls the `apply` endpoints and waits again. On create it is an error too, where " +
+					"a failed apply endpoint is only a warning: the resource is not created, and the next apply checks " +
+					"again. Configuration only: it is never read back.",
 				Validators: []validator.Set{
+					setvalidator.SizeAtLeast(1),
 					setvalidator.ValueStringsAre(stringvalidator.RegexMatches(aliasNamePattern,
 						"must be an alias name: 1 to 31 letters, digits or underscores")),
 				},

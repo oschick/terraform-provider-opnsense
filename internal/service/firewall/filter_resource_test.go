@@ -334,11 +334,20 @@ func TestAccFirewallFilterResource_DirectionAny(t *testing.T) {
 
 // Helper functions to generate test configurations
 
+// Confined to TEST-NET-1 so the floating rule never matches management traffic, which relies on reply-to.
 func testAccFirewallFilterResourceConfigFloating(action, direction, protocol string) string {
 	return fmt.Sprintf(`
 resource "opnsense_firewall_filter" "test" {
   interface = {
     interface = []
+  }
+
+  source = {
+    net = "192.0.2.0/24"
+  }
+
+  destination = {
+    net = "192.0.2.0/24"
   }
 
   filter = {
